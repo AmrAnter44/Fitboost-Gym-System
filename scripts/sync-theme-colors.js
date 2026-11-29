@@ -38,11 +38,12 @@ colorLines.forEach(line => {
 
 console.log('✅ Extracted colors:', Object.keys(primaryColors).length, 'shades')
 
-// تحويل hex إلى RGB
+// تحويل hex إلى RGB — بمسافات مش فواصل: Tailwind بيستخدمها كده rgb(var(--x) / alpha)،
+// والفواصل مع الـ / بتطلع CSS غلط فالخلفية تبقى شفافة (الزراير كانت بتختفي في الأخضر/الرمادي)
 function hexToRgb(hex) {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex)
-  if (!result) return '0, 0, 0'
-  return `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}`
+  if (!result) return '0 0 0'
+  return `${parseInt(result[1], 16)} ${parseInt(result[2], 16)} ${parseInt(result[3], 16)}`
 }
 
 // لون نص متباين (#000 أو #fff) لخلفية معطاة — YIQ luminance
@@ -86,8 +87,8 @@ cssVars += `
 }`
 
 // بناء Dark mode colors (عكس الترتيب)
-let darkModeVars = `
-/* Dark Mode Colors */
+//  من غير سطر فاضي في الأول — الـ regex تحت بيبدأ من الكومنت، فالسطر ده كان بيتزوّد مع كل تشغيل
+let darkModeVars = `/* Dark Mode Colors */
 .dark {
   /* Dark Mode Primary Colors */
 `
