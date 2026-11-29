@@ -217,9 +217,17 @@ export default function GatesPage() {
         const reports: any[] = p.reports || [];
         const lines = reports.map((r: any) =>
           `${r.gateName}: ${dryRun ? tr('هيتضاف', 'to add') : tr('اتضاف', 'added')} ${r.added}${tr('، ', ', ')}${dryRun ? tr('هيتعدّل', 'to update') : tr('اتعدّل', 'updated')} ${r.modified}` +
-          (r.deleted ? `${tr('، اتشال', ', removed')} ${r.deleted}` : '') + (r.failed ? ` ⚠️ ${tr('فشل', 'failed')} ${r.failed}` : '')
+          (r.deleted ? `${tr('، اتشال', ', removed')} ${r.deleted}` : '') + (r.failed ? ` ⚠️ ${tr('فشل', 'failed')} ${r.failed}` : '') +
+          `${tr('، متزامنين قبل كده', ', already synced')} ${r.alreadySynced ?? 0}${tr('، مش مستحقين (منتهي/مجمّد)', ', not eligible (expired/frozen)')} ${r.notEligible ?? 0}` +
+          (r.deviceUsers != null ? `${tr('، على الجهاز فعلاً', ', actually on device')} ${r.deviceUsers}` : '')
         );
-        const errors = reports.flatMap((r: any) => r.errors || []).slice(0, 6).join('\n');
+        //  السجل بيقول متزامنين بس الجهاز فاضي تقريبًا → الجهاز اتمسح أو اتغيّر
+        const mismatch = reports.find((r: any) => r.deviceUsers != null && r.alreadySynced > 20 && r.deviceUsers < r.alreadySynced / 2);
+        const hint = mismatch
+          ? tr(`«${mismatch.gateName}»: السيستم شايف ${mismatch.alreadySynced} عضو متزامن بس الجهاز عليه ${mismatch.deviceUsers} بس — اضغط «مزامنة من الأول» عشان يبعتهم تاني.`,
+               `"${mismatch.gateName}": the system thinks ${mismatch.alreadySynced} members are synced but the device has only ${mismatch.deviceUsers} — run "Full resync".`)
+          : '';
+        const errors = [hint, ...reports.flatMap((r: any) => r.errors || []).slice(0, 6)].filter(Boolean).join('\n');
         const anyFailed = reports.some((r: any) => r.failed > 0);
         setMsg({
           type: anyFailed && !reports.some((r: any) => r.added + r.modified > 0) ? 'err' : 'ok',
@@ -234,9 +242,17 @@ export default function GatesPage() {
     }
   };
 
-  const syncAll = async (dryRun: boolean) => {
+  const syncAll = async (dryRun: boolean, force = false) => {
+    if (force && !(await askConfirm({
+      title: tr('مزامنة من الأول — كل الأعضاء', 'Sync from scratch — all members'),
+      message: tr('هيضيف كل الأعضاء اللي ليهم رقم عضوية على البوابة من الأول، بصورهم. المشترك الساري هيدخل، والمنتهي أو المجمّد هيتضاف مقفول (مش هيفتحله). ممكن تاخد وقت مع عدد كبير — سيب الصفحة مفتوحة أو ارجعلها بعدين.',
+        'Adds every member with a member number to the gate from scratch, with photos. Active members can enter; expired or frozen ones are added locked. May take a while.'),
+      confirmText: tr('ابدأ', 'Start'),
+      cancelText: tr('إلغاء', 'Cancel'),
+      type: 'warning',
+    }))) return;
     setBusy('sync');
-    const { ok, data } = await call('/api/gates/sync', { method: 'POST', body: JSON.stringify({ dryRun }) });
+    const { ok, data } = await call('/api/gates/sync', { method: 'POST', body: JSON.stringify({ dryRun, force }) });
     if (!ok) { setBusy(null); setMsg({ type: 'err', text: data.error || tr('المزامنة فشلت', 'Sync failed'), detail: data.detail }); return; }
     if (data.alreadyRunning) setMsg({ type: 'ok', text: tr('فيه مزامنة شغّالة بالفعل — بنتابعها', 'A sync is already running — following it') });
     await pollSync();
@@ -310,7 +326,7 @@ export default function GatesPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-semibold">{msg.text}</p>
-                {msg.detail && <p className="text-xs opacity-70 mt-1 font-mono" dir="ltr">{msg.detail}</p>}
+                {msg.detail && <p className="text-xs opacity-70 mt-1 whitespace-pre-line" dir="auto">{msg.detail}</p>}
               </div>
               <button onClick={() => setMsg(null)} aria-label={tr('إغلاق', 'Close')} className="text-sm opacity-60 hover:opacity-100 w-10 h-10 -m-2 flex items-center justify-center flex-shrink-0">✕</button>
             </div>
@@ -447,6 +463,10 @@ export default function GatesPage() {
                   <button onClick={() => syncAll(false)} disabled={busy === 'sync'}
                     className="px-4 py-2 rounded-lg text-sm font-semibold bg-primary-600 hover:bg-primary-700 text-white disabled:opacity-50">
                     {busy === 'sync' ? tr('بيزامن…', 'Syncing…') : tr('زامن كل الأعضاء', 'Sync all members')}
+                  </button>
+                  <button onClick={() => syncAll(false, true)} disabled={busy === 'sync'}
+                    className="px-4 py-2 rounded-lg text-sm font-semibold ring-1 ring-amber-400 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50">
+                    {tr('مزامنة من الأول (كل الأعضاء)', 'Sync from scratch (all members)')}
                   </button>
                   <p className="text-xs text-gray-500 dark:text-gray-400 self-center">
                     {tr('المزامنة بتحصل لوحدها كل ربع ساعة — الزرار ده للتعجيل', 'Sync runs automatically every 15 minutes — this button runs it now')}

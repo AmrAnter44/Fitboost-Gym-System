@@ -24,6 +24,7 @@ import {
   modifyUser,
   deleteUser,
   uploadFace,
+  countUsers,
   deleteFace,
   HikvisionError,
   type GateConnection,
@@ -109,6 +110,10 @@ export interface SyncOptions {
   forceFace?: boolean
   /** قيمة profileImage الجديدة لو معروفة (من الـ middleware) — عشان مانقراش القديمة قبل الـ commit */
   faceImage?: string | null
+  /** مزامنة كاملة: مانصدّقش السجل المخزّن — نبعت كل عضو للجهاز تاني (لو الجهاز اتعمله reset أو اتغيّر) */
+  force?: boolean
+  /** مع force: ابعت حتى غير المستحقين (منتهي/مجمّد) — بيتضافوا على الجهاز مقفولين */
+  all?: boolean
 }
 
 /**
@@ -134,7 +139,7 @@ export async function syncMemberToGate(
   const want = deviceValidity(member, now)
 
   //  مش مستحق ومش متبعت قبل كده → مانعملش حاجة (توفير سعة الجهاز)
-  if (!want.enabled && !existing) {
+  if (!want.enabled && !existing && !(opts.force && opts.all)) {
     return { action: 'skipped', reason: 'مش مستحق ومش متبعت قبل كده' }
   }
 
@@ -143,6 +148,7 @@ export async function syncMemberToGate(
 
   //  الحالة زي ما هي؟ مانتعبش الجهاز
   const userInSync =
+    !opts.force &&
     !!existing &&
     existing.isAllowed === want.enabled &&
     (existing.validUntil?.getTime() ?? null) === (want.endTime?.getTime() ?? null) &&
@@ -336,7 +342,13 @@ export interface ReconcileReport {
   deleted: number
   skipped: number
   failed: number
+  /** متسجّلين عندنا إنهم متزامنين — اتسابوا */
+  alreadySynced: number
+  /** مش مستحقين (منتهي/مجمّد/موقوف) ومش على الجهاز — مابيتبعتوش */
+  notEligible: number
   onDevice: number
+  /** عدد المستخدمين على الجهاز فعلاً (من الجهاز نفسه) — null لو مارد */
+  deviceUsers: number | null
   capacity: number
   errors: string[]
 }
@@ -380,7 +392,7 @@ export function isSyncRunning(): boolean {
 const MAX_CONSECUTIVE_FAILURES = 8
 
 export async function reconcileAll(
-  opts: { dryRun?: boolean; now?: Date } = {}
+  opts: { dryRun?: boolean; now?: Date; force?: boolean; all?: boolean } = {}
 ): Promise<ReconcileReport[]> {
   const p = progress()
   if (p.running) throw new Error('SYNC_BUSY')
@@ -402,7 +414,7 @@ export async function reconcileAll(
 }
 
 async function reconcileAllInner(
-  opts: { dryRun?: boolean; now?: Date },
+  opts: { dryRun?: boolean; now?: Date; force?: boolean; all?: boolean },
   p: SyncProgress
 ): Promise<ReconcileReport[]> {
   const now = opts.now ?? new Date()
@@ -429,7 +441,8 @@ async function reconcileAllInner(
     const r: ReconcileReport = {
       gateId: gate.id, gateName: gate.name,
       added: 0, modified: 0, deleted: 0, skipped: 0, failed: 0,
-      onDevice: 0, capacity: gate.capacity, errors: [],
+      alreadySynced: 0, notEligible: 0,
+      onDevice: 0, deviceUsers: null, capacity: gate.capacity, errors: [],
     }
     p.gateName = gate.name
 
@@ -448,7 +461,11 @@ async function reconcileAllInner(
       else if (out.action === 'failed') {
         r.failed++
         if (r.errors.length < 5) r.errors.push(`${m.memberNumber}: ${out.reason}`)
-      } else r.skipped++
+      } else {
+        r.skipped++
+        if (out.reason === 'متزامن بالفعل') r.alreadySynced++
+        else if (out.reason === 'مش مستحق ومش متبعت قبل كده') r.notEligible++
+      }
       if (out.face === 'failed' && r.errors.length < 5) r.errors.push(`${m.memberNumber}: ${FACE_ERROR_PREFIX}${out.faceError}`)
 
       //  الجهاز وقع / مش راد: مانستناش timeout لكل عضو من الـ ١٥٠٠
@@ -462,11 +479,14 @@ async function reconcileAllInner(
     }
 
     r.onDevice = await prisma.gateMemberSync.count({ where: { gateId: gate.id } })
+    //  العدد الحقيقي من الجهاز — لو أقل بكتير من سجلّنا يبقى الجهاز اتمسح/اتغيّر
+    r.deviceUsers = await countUsers(toConnection(gate as GateRow)).catch(() => null)
 
     //  حارس السعة: فوق ٩٠٪ بنفضّي مكان بأقدم المعطّلين.
     //  العضو المستحق مابيتشالش أبدًا مهما حصل.
     const limit = Math.floor(gate.capacity * 0.9)
-    if (!opts.dryRun && r.onDevice > limit) {
+    //  «من الأول — كل الأعضاء»: الأونر طالب الكل على الجهاز، فمانشيلش حد هنا
+    if (!opts.dryRun && !opts.all && r.onDevice > limit) {
       const victims = await prisma.gateMemberSync.findMany({
         where: { gateId: gate.id, isAllowed: false },
         orderBy: [{ validUntil: 'asc' }, { syncedAt: 'asc' }],

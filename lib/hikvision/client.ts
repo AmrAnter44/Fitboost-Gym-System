@@ -233,6 +233,18 @@ export async function ping(conn: GateConnection): Promise<{ model?: string; firm
   }
 }
 
+/** عدد المستخدمين المسجّلين على الجهاز فعلاً. */
+export async function countUsers(conn: GateConnection): Promise<number | null> {
+  const res = await request(conn, 'GET', '/ISAPI/AccessControl/UserInfo/Count?format=json', undefined, 8000)
+  if (res.status < 200 || res.status >= 300) return null
+  try {
+    const n = Number(JSON.parse(res.body)?.UserInfoCount?.userNumber)
+    return Number.isFinite(n) ? n : null
+  } catch {
+    return null
+  }
+}
+
 export async function addUser(conn: GateConnection, u: Parameters<typeof userPayload>[1]): Promise<void> {
   const res = await request(conn, 'POST', '/ISAPI/AccessControl/UserInfo/Record?format=json', userPayload(conn, u))
   assertOk(res, `إضافة العضو ${u.employeeNo}`)

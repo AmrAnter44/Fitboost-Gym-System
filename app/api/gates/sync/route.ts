@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     }
 
     //  dryRun بيحسب القرار من غير ما يلمس أي جهاز — مفيد للمراجعة قبل التشغيل
-    reconcileAll({ dryRun: !!body.dryRun }).catch(err => {
+    reconcileAll({ dryRun: !!body.dryRun, force: !!body.force, all: !!body.force }).catch(err => {
       if (err?.message !== 'SYNC_BUSY') console.error('[gates] manual sync failed:', err?.message || err)
     })
 
