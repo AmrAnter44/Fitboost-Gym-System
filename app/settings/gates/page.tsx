@@ -304,6 +304,27 @@ export default function GatesPage() {
           </div>
         </div>
 
+        {/* ── 📥 سحب صور الأعضاء من البوابة ── */}
+        {gates.length > 0 && (
+          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-2 ring-primary-300 dark:ring-primary-800 p-4 sm:p-6">
+            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">📥 {tr('سحب صور الأعضاء من البوابة', 'Import member photos from the gate')}</h2>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              {tr(
+                'للأعضاء القدام اللي اتسجّلوا على البوابة: بنطابق كل وش برقم العضوية ونحطه صورة للعضو. اللي عنده صورة في السيستم بتفضل زي ما هي.',
+                'For members enrolled directly on the gate: each face is matched by member number and saved as the member photo. Existing photos are kept.'
+              )}
+            </p>
+            <div className="flex gap-2 flex-wrap mt-4">
+              {gates.map(g => (
+                <button key={g.id} onClick={() => importFaces(g)} disabled={!!busy?.startsWith('faces-')}
+                  className="px-4 py-2.5 rounded-lg text-sm font-bold bg-primary-600 hover:bg-primary-700 text-white disabled:opacity-50">
+                  {busy === `faces-${g.id}` ? tr('بيسحب…', 'Importing…') : `${tr('اسحب الصور من', 'Import from')} ${g.name}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ── الأجهزة ── */}
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 sm:p-6">
           <div className="flex items-center justify-between gap-3 mb-4">
@@ -364,10 +385,6 @@ export default function GatesPage() {
                         <button onClick={() => door(g, 'open')} disabled={busy === `door-${g.id}`}
                           className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50">
                           {busy === `door-${g.id}` ? '…' : tr('افتح', 'Open')}
-                        </button>
-                        <button onClick={() => importFaces(g)} disabled={busy === `faces-${g.id}`}
-                          className="px-3 py-1.5 rounded-lg text-sm font-semibold ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50">
-                          {busy === `faces-${g.id}` ? '…' : tr('سحب الصور', 'Import photos')}
                         </button>
                         <button onClick={() => startEdit(g)}
                           className="px-3 py-1.5 rounded-lg text-sm font-semibold ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700">
