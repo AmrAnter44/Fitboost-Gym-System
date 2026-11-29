@@ -347,8 +347,63 @@ export interface ReconcileReport {
  * بيشتغل دوريًا من `instrumentation.ts`. الترتيب مهم: المستحقين الأول عشان
  * لو السعة ضاقت يبقى اللي اتبعت هو المهم.
  */
+export interface SyncProgress {
+  running: boolean
+  dryRun: boolean
+  startedAt: number | null
+  finishedAt: number | null
+  gateName: string
+  done: number
+  total: number
+  reports: ReconcileReport[] | null
+  error: string | null
+}
+
+//  حالة المزامنة الجارية — في globalThis عشان تبقى واحدة بين مسارات Next
+//  والمُصالِح الدوري (instrumentation). مزامنتين في نفس الوقت = نفس الأعضاء
+//  بيتبعتوا مرتين للجهاز وكل واحدة بتبطّأ التانية.
+const G = globalThis as unknown as { __gatesSync?: SyncProgress }
+function progress(): SyncProgress {
+  if (!G.__gatesSync) {
+    G.__gatesSync = { running: false, dryRun: false, startedAt: null, finishedAt: null, gateName: '', done: 0, total: 0, reports: null, error: null }
+  }
+  return G.__gatesSync
+}
+export function getSyncProgress(): SyncProgress {
+  return { ...progress() }
+}
+export function isSyncRunning(): boolean {
+  return progress().running
+}
+
+/** لو الجهاز فشل للعدد ده ورا بعض بنوقف البوابة دي بدل ما نستنى timeout لكل عضو. */
+const MAX_CONSECUTIVE_FAILURES = 8
+
 export async function reconcileAll(
   opts: { dryRun?: boolean; now?: Date } = {}
+): Promise<ReconcileReport[]> {
+  const p = progress()
+  if (p.running) throw new Error('SYNC_BUSY')
+  Object.assign(p, {
+    running: true, dryRun: !!opts.dryRun, startedAt: Date.now(), finishedAt: null,
+    gateName: '', done: 0, total: 0, reports: null, error: null,
+  })
+  try {
+    const reports = await reconcileAllInner(opts, p)
+    p.reports = reports
+    return reports
+  } catch (e) {
+    p.error = e instanceof Error ? e.message : String(e)
+    throw e
+  } finally {
+    p.running = false
+    p.finishedAt = Date.now()
+  }
+}
+
+async function reconcileAllInner(
+  opts: { dryRun?: boolean; now?: Date },
+  p: SyncProgress
 ): Promise<ReconcileReport[]> {
   const now = opts.now ?? new Date()
   const gates = await prisma.gate.findMany({ where: { isEnabled: true } })
@@ -368,6 +423,7 @@ export async function reconcileAll(
   })
 
   const reports: ReconcileReport[] = []
+  p.total = ordered.length * gates.length
 
   for (const gate of gates) {
     const r: ReconcileReport = {
@@ -375,9 +431,18 @@ export async function reconcileAll(
       added: 0, modified: 0, deleted: 0, skipped: 0, failed: 0,
       onDevice: 0, capacity: gate.capacity, errors: [],
     }
+    p.gateName = gate.name
 
-    for (const m of ordered) {
-      const out = await syncMemberToGate(gate as GateRow, m, opts)
+    let streak = 0
+    for (let i = 0; i < ordered.length; i++) {
+      const m = ordered[i]
+      let out: SyncOutcome
+      try {
+        out = await syncMemberToGate(gate as GateRow, m, opts)
+      } catch (e) {
+        out = { action: 'failed', reason: e instanceof Error ? e.message : String(e) }
+      }
+      p.done++
       if (out.action === 'added') r.added++
       else if (out.action === 'modified') r.modified++
       else if (out.action === 'failed') {
@@ -385,6 +450,15 @@ export async function reconcileAll(
         if (r.errors.length < 5) r.errors.push(`${m.memberNumber}: ${out.reason}`)
       } else r.skipped++
       if (out.face === 'failed' && r.errors.length < 5) r.errors.push(`${m.memberNumber}: ${FACE_ERROR_PREFIX}${out.faceError}`)
+
+      //  الجهاز وقع / مش راد: مانستناش timeout لكل عضو من الـ ١٥٠٠
+      streak = out.action === 'failed' ? streak + 1 : 0
+      if (streak >= MAX_CONSECUTIVE_FAILURES) {
+        const left = ordered.length - i - 1
+        p.done += left
+        r.errors.unshift(`وقفنا المزامنة على «${gate.name}» بعد ${streak} محاولات فاشلة ورا بعض — اتأكد إن الجهاز شغّال ومتوصّل، وجرّب تاني (اتبقى ${left} عضو)`)
+        break
+      }
     }
 
     r.onDevice = await prisma.gateMemberSync.count({ where: { gateId: gate.id } })

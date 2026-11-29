@@ -1,24 +1,39 @@
 // 🚪 مزامنة كل الأعضاء مع الأجهزة — الأونر بس
 //
-//  المزامنة بتاخد وقت (~ثانية لكل ١٠٠٠ عضو محلياً، أكتر مع جهاز حقيقي)،
-//  فبنستنّاها ونرجّع تقرير كامل بدل ما نسيبها في الخلفية والمستخدم مايعرفش
-//  حصل إيه.
+//  مع ~١٥٠٠ عضو أول مزامنة بتاخد دقايق (كل عضو = طلبات للجهاز + صورة الوش)،
+//  أطول من أي طلب HTTP — فالطلب كان بيقع قبل ما تخلص. دلوقتي:
+//    POST → بيبدأ المزامنة في الخلفية ويرجع على طول
+//    GET  → التقدّم (الواجهة بتسأل كل ثانيتين) والتقرير لما تخلص
 import { NextResponse } from 'next/server'
 import { requireOwner, gateErrorResponse } from '@/lib/gates/api'
-import { reconcileAll } from '@/lib/gates/sync'
+import { reconcileAll, getSyncProgress, isSyncRunning } from '@/lib/gates/sync'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 300
+
+export async function GET(request: Request) {
+  try {
+    await requireOwner(request)
+    return NextResponse.json({ success: true, progress: getSyncProgress() })
+  } catch (e) {
+    return gateErrorResponse(e)
+  }
+}
 
 export async function POST(request: Request) {
   try {
     await requireOwner(request)
     const body = await request.json().catch(() => ({}))
 
-    //  dryRun بيحسب القرار من غير ما يلمس أي جهاز — مفيد للمراجعة قبل التشغيل
-    const reports = await reconcileAll({ dryRun: !!body.dryRun })
+    if (isSyncRunning()) {
+      return NextResponse.json({ success: true, alreadyRunning: true, progress: getSyncProgress() })
+    }
 
-    return NextResponse.json({ success: true, dryRun: !!body.dryRun, reports })
+    //  dryRun بيحسب القرار من غير ما يلمس أي جهاز — مفيد للمراجعة قبل التشغيل
+    reconcileAll({ dryRun: !!body.dryRun }).catch(err => {
+      if (err?.message !== 'SYNC_BUSY') console.error('[gates] manual sync failed:', err?.message || err)
+    })
+
+    return NextResponse.json({ success: true, started: true, progress: getSyncProgress() })
   } catch (e) {
     return gateErrorResponse(e)
   }

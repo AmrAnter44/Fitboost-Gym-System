@@ -89,7 +89,9 @@ export async function register() {
     //    وبيخرج فورًا لو مفيش بوابات مضافة أصلاً.
     const gatesTick = async () => {
       try {
-        const { reconcileAll } = await import('./lib/gates/sync')
+        const { reconcileAll, isSyncRunning } = await import('./lib/gates/sync')
+        //  فيه مزامنة يدوية شغّالة (زرار «زامن كل الأعضاء») — نسيبها تخلص
+        if (isSyncRunning()) return
         const reports = await reconcileAll()
         for (const r of reports) {
           const changed = r.added + r.modified + r.deleted

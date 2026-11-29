@@ -199,18 +199,56 @@ export default function GatesPage() {
       : { type: 'err', text: data.error || tr('الأمر فشل', 'Command failed'), detail: data.detail });
   };
 
+  //  المزامنة بتشتغل في الخلفية على السيرفر — هنا بنسأل عن التقدّم لحد ما تخلص
+  const pollSync = async () => {
+    setBusy('sync');
+    try {
+      for (;;) {
+        const { ok, data } = await call('/api/gates/sync');
+        if (!ok) { setMsg({ type: 'err', text: data.error || tr('المزامنة فشلت', 'Sync failed'), detail: data.detail }); return; }
+        const p = data.progress || {};
+        if (p.running) {
+          setMsg({ type: 'ok', text: `${p.dryRun ? tr('بيعاين…', 'Previewing…') : tr('بيزامن…', 'Syncing…')} ${p.gateName || ''} ${p.done || 0} / ${p.total || '…'}` });
+          await new Promise(r => setTimeout(r, 2000));
+          continue;
+        }
+        if (p.error) { setMsg({ type: 'err', text: tr('المزامنة فشلت', 'Sync failed'), detail: p.error }); return; }
+        const dryRun = !!p.dryRun;
+        const reports: any[] = p.reports || [];
+        const lines = reports.map((r: any) =>
+          `${r.gateName}: ${dryRun ? tr('هيتضاف', 'to add') : tr('اتضاف', 'added')} ${r.added}${tr('، ', ', ')}${dryRun ? tr('هيتعدّل', 'to update') : tr('اتعدّل', 'updated')} ${r.modified}` +
+          (r.deleted ? `${tr('، اتشال', ', removed')} ${r.deleted}` : '') + (r.failed ? ` ⚠️ ${tr('فشل', 'failed')} ${r.failed}` : '')
+        );
+        const errors = reports.flatMap((r: any) => r.errors || []).slice(0, 6).join('\n');
+        const anyFailed = reports.some((r: any) => r.failed > 0);
+        setMsg({
+          type: anyFailed && !reports.some((r: any) => r.added + r.modified > 0) ? 'err' : 'ok',
+          text: (dryRun ? tr('معاينة — مالمستش أي جهاز · ', 'Preview — no device was changed · ') : '') + (lines.join(' · ') || tr('مفيش تغييرات', 'No changes')),
+          detail: errors || undefined,
+        });
+        load();
+        return;
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const syncAll = async (dryRun: boolean) => {
     setBusy('sync');
     const { ok, data } = await call('/api/gates/sync', { method: 'POST', body: JSON.stringify({ dryRun }) });
-    setBusy(null);
-    if (!ok) { setMsg({ type: 'err', text: data.error || tr('المزامنة فشلت', 'Sync failed'), detail: data.detail }); return; }
-    const lines = (data.reports || []).map((r: any) =>
-      `${r.gateName}: ${dryRun ? tr('هيتضاف', 'to add') : tr('اتضاف', 'added')} ${r.added}${tr('، ', ', ')}${dryRun ? tr('هيتعدّل', 'to update') : tr('اتعدّل', 'updated')} ${r.modified}` +
-      (r.deleted ? `${tr('، اتشال', ', removed')} ${r.deleted}` : '') + (r.failed ? ` ⚠️ ${tr('فشل', 'failed')} ${r.failed}` : '')
-    );
-    setMsg({ type: 'ok', text: (dryRun ? tr('معاينة — مالمستش أي جهاز · ', 'Preview — no device was changed · ') : '') + lines.join(' · ') });
-    load();
+    if (!ok) { setBusy(null); setMsg({ type: 'err', text: data.error || tr('المزامنة فشلت', 'Sync failed'), detail: data.detail }); return; }
+    if (data.alreadyRunning) setMsg({ type: 'ok', text: tr('فيه مزامنة شغّالة بالفعل — بنتابعها', 'A sync is already running — following it') });
+    await pollSync();
   };
+
+  //  لو الصفحة اتفتحت والمزامنة شغّالة (اتقفلت وفتحت تاني) نكمّل متابعة
+  useEffect(() => {
+    if (!user) return;
+    call('/api/gates/sync').then(({ ok, data }) => { if (ok && data.progress?.running) pollSync(); }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
 
   const remove = async (g: Gate) => {
     if (!(await askConfirm({
