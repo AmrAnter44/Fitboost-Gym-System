@@ -142,6 +142,54 @@ export default function GatesPage() {
     load();
   };
 
+  //  📥 سحب صور الأعضاء من البوابة — صفحة صفحة لحد ما الجهاز يخلّص
+  const importFaces = async (g: Gate) => {
+    const ok = await askConfirm({
+      title: tr('سحب صور الأعضاء من البوابة', 'Import member photos from the gate'),
+      message: tr(
+        'هنقرا الوشوش المتسجلة على الجهاز ونطابقها برقم العضوية. العضو اللي ملوش صورة في السيستم هياخد صورة البوابة، واللي عنده صورة هتفضل زي ما هي.',
+        'Faces on the device are matched by member number. Members without a photo get the gate photo; existing photos are kept.'
+      ),
+      confirmText: tr('ابدأ', 'Start'),
+      cancelText: tr('إلغاء', 'Cancel'),
+      type: 'info',
+    });
+    if (!ok) return;
+    const sum = { imported: 0, hadPhoto: 0, unmatched: 0, failed: 0, scanned: 0, total: 0 };
+    const unmatchedNumbers: string[] = [];
+    const errors: string[] = [];
+    let position: number | null = 0;
+    setBusy(`faces-${g.id}`);
+    try {
+      while (position !== null) {
+        setMsg({ type: 'ok', text: `${tr('بيسحب الصور…', 'Importing photos…')} ${sum.scanned}${sum.total ? ` / ${sum.total}` : ''}` });
+        const { ok: good, data } = await call(`/api/gates/${g.id}/import-faces`, { method: 'POST', body: JSON.stringify({ position }) });
+        if (!good) {
+          setMsg({ type: 'err', text: data.error || tr('السحب فشل', 'Import failed'), detail: data.detail });
+          return;
+        }
+        sum.imported += data.imported; sum.hadPhoto += data.hadPhoto; sum.unmatched += data.unmatched;
+        sum.failed += data.failed; sum.scanned += data.scanned; sum.total = data.total || sum.total;
+        unmatchedNumbers.push(...(data.unmatchedNumbers || []));
+        errors.push(...(data.errors || []));
+        position = data.next;
+      }
+      const parts = [
+        `${tr('اتسحبت', 'Imported')} ${sum.imported}`,
+        `${tr('عندهم صورة أصلاً', 'Already had a photo')} ${sum.hadPhoto}`,
+        `${tr('أرقام مش موجودة في السيستم', 'Numbers not in the system')} ${sum.unmatched}`,
+      ];
+      if (sum.failed) parts.push(`${tr('فشلت', 'Failed')} ${sum.failed}`);
+      const detail = [
+        unmatchedNumbers.length ? `${tr('أرقام مش متطابقة:', 'Unmatched numbers:')} ${unmatchedNumbers.slice(0, 20).join('، ')}` : '',
+        ...errors.slice(0, 5),
+      ].filter(Boolean).join('\n');
+      setMsg({ type: sum.failed && !sum.imported ? 'err' : 'ok', text: `${tr('خلص', 'Done')} — ${parts.join(' · ')}`, detail: detail || undefined });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const door = async (g: Gate, action: 'open' | 'close') => {
     setBusy(`door-${g.id}`);
     const { ok, data } = await call(`/api/gates/${g.id}/door`, { method: 'POST', body: JSON.stringify({ action }) });
@@ -316,6 +364,10 @@ export default function GatesPage() {
                         <button onClick={() => door(g, 'open')} disabled={busy === `door-${g.id}`}
                           className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50">
                           {busy === `door-${g.id}` ? '…' : tr('افتح', 'Open')}
+                        </button>
+                        <button onClick={() => importFaces(g)} disabled={busy === `faces-${g.id}`}
+                          className="px-3 py-1.5 rounded-lg text-sm font-semibold ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50">
+                          {busy === `faces-${g.id}` ? '…' : tr('سحب الصور', 'Import photos')}
                         </button>
                         <button onClick={() => startEdit(g)}
                           className="px-3 py-1.5 rounded-lg text-sm font-semibold ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700">

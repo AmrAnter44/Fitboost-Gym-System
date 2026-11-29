@@ -628,3 +628,70 @@ export async function testListener(conn: GateConnection, id: string, target: Lis
   if (!err || /^(ok|normal|success|connect\s*ok)$/i.test(err)) return { ok: true }
   return { ok: false, error: err }
 }
+
+// ═══════════════════════════════════════════════════ سحب الوشوش من الجهاز
+//
+//  عكس uploadFace: الجيم كان بيسجّل الأعضاء على البوابة مباشرةً، وعايزين
+//  صورهم في السيستم. الجهاز بيرجّع قايمة الوشوش صفحة صفحة (FPID = employeeNo
+//  = رقم العضوية) ومع كل واحد لينك الصورة على الجهاز نفسه.
+
+export interface DeviceFace {
+  /** = employeeNo على الجهاز = Member.memberNumber عندنا */
+  fpid: string
+  faceURL: string
+}
+
+/** صفحة من مكتبة الوشوش. more = فيه صفحات بعدها. */
+export async function searchFaces(
+  conn: GateConnection,
+  position: number,
+  maxResults = 30,
+  fdid: string = DEFAULT_FDID
+): Promise<{ faces: DeviceFace[]; total: number; more: boolean }> {
+  const res = await request(
+    conn,
+    'POST',
+    '/ISAPI/Intelligent/FDLib/FDSearch?format=json',
+    JSON.stringify({ searchResultPosition: position, maxResults, faceLibType: FACE_LIB_TYPE, FDID: fdid }),
+    20_000
+  )
+  let j: any = null
+  try { j = JSON.parse(res.body) } catch { /* تحت */ }
+  if (/NO ?MATCH/i.test(j?.responseStatusStrg ?? '')) {
+    return { faces: [], total: Number(j?.totalMatches) || 0, more: false }
+  }
+  if (isFailure(res) || !j) throw faceError('قراءة الوشوش من الجهاز', res)
+
+  const list: any[] = Array.isArray(j.MatchList) ? j.MatchList : []
+  const faces = list
+    .map(m => ({ fpid: String(m?.FPID ?? m?.employeeNo ?? '').trim(), faceURL: String(m?.faceURL ?? '').trim() }))
+    .filter(f => f.fpid && f.faceURL)
+  return {
+    faces,
+    total: Number(j.totalMatches) || position + list.length,
+    more: /MORE/i.test(j.responseStatusStrg ?? '') && list.length > 0,
+  }
+}
+
+/**
+ * بينزّل صورة وش من الجهاز. اللينك فيه IP الجهاز زي ما هو شايف نفسه
+ * (ممكن يختلف عن اللي إحنا واصلين بيه — NAT/تانل)، فبناخد المسار بس
+ * ونطلبه من نفس الاتصال بنفس المصادقة.
+ */
+export async function downloadFace(conn: GateConnection, faceURL: string): Promise<Buffer> {
+  let path = faceURL
+  const m = /^https?:\/\/[^/]+(\/.*)$/i.exec(faceURL)
+  if (m) path = m[1]
+  if (!path.startsWith('/')) path = '/' + path
+  const res = await request(conn, 'GET', path, undefined, 20_000)
+  if (res.status < 200 || res.status >= 300) {
+    throw new HikvisionError(`تحميل صورة الوش: HTTP ${res.status}`, res.status, undefined, res.status === 401 ? 'auth' : 'device')
+  }
+  if (!isJpeg(res.raw)) {
+    //  بعض الموديلات بترجّع الصورة جوّه multipart
+    const inner = extractCapturedFace(res.raw, res.headers['content-type'] as string | undefined).jpeg
+    if (inner && isJpeg(inner)) return inner
+    throw new HikvisionError('الجهاز رجّع صورة وش بصيغة مش مفهومة', res.status, undefined, 'device')
+  }
+  return res.raw
+}
