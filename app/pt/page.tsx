@@ -200,6 +200,11 @@ function PTPageContent() {
 
   const [isDayUse, setIsDayUse] = useState(false)
   const [packages, setPackages] = useState<any[]>([])
+  //  🔒 غير الأدمن (أونر/أدمن) لازم يختار باقة في الاشتراك الجديد — الحصص والسعر والانتهاء من الباقة،
+  //  من غير كتابة بالإيد ولا «إضافة سريعة» (كانت بتزوّد تاريخ الانتهاء)
+  const canManualPT = user?.role === 'OWNER' || user?.role === 'ADMIN'
+  const [chosenPkgDays, setChosenPkgDays] = useState<number | null>(null)
+  const [pkgChosen, setPkgChosen] = useState(false)
   const [loadingPackages, setLoadingPackages] = useState(false)
   const [memberPoints, setMemberPoints] = useState(0)
 
@@ -339,6 +344,8 @@ function PTPageContent() {
       ptCommissionAmount: pkg.ptCommission || null, // حفظ عمولة الباقة
       packageName: pkg.name || '' //  اسم الباقة — بيتحفظ في الإيصال
     }))
+    setPkgChosen(true)
+    setChosenPkgDays(pkg.durationDays ? Number(pkg.durationDays) : null)
     toast.success(tr(`تم تطبيق باقة: ${pkg.name} (${pkg.durationDays} يوم)`, `Package applied: ${pkg.name} (${pkg.durationDays} days)`))
   }
 
@@ -403,8 +410,19 @@ function PTPageContent() {
     setEditingSession(null)
     setShowForm(false)
     setIsDayUse(false)
+    setPkgChosen(false)
+    setChosenPkgDays(null)
   }
 
+
+  const ptLocked = !canManualPT && !editingSession && !isDayUse
+  useEffect(() => {
+    if (!ptLocked || !chosenPkgDays || !/^\d{4}-\d{2}-\d{2}$/.test(formData.startDate || '')) return
+    const exp = new Date(formData.startDate)
+    exp.setDate(exp.getDate() + chosenPkgDays)
+    const v = formatDateYMD(exp)
+    setFormData(prev => (prev.expiryDate === v ? prev : { ...prev, expiryDate: v }))
+  }, [ptLocked, chosenPkgDays, formData.startDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const calculateExpiryFromMonths = (months: number) => {
     if (!formData.startDate) return
@@ -449,6 +467,10 @@ function PTPageContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (ptLocked && !pkgChosen) {
+      toast.error(tr('لازم تختار باقة الأول', 'Please choose a package first'))
+      return
+    }
     
 
     try {
@@ -1262,9 +1284,11 @@ function PTPageContent() {
                       </button>
                     ))}
                   </div>
+                  {!ptLocked && (
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
                     {t('packages.customPackage')}: يمكنك تعديل القيم بعد اختيار الباقة
                   </p>
+                  )}
                 </div>
               )}
 
@@ -1279,7 +1303,9 @@ function PTPageContent() {
                     min="1"
                     value={formData.sessionsPurchased}
                     onChange={(e) => setFormData({ ...formData, sessionsPurchased: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                    readOnly={ptLocked}
+                    data-pt-locked={ptLocked ? '1' : undefined}
+                    className={`w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white ${ptLocked ? 'opacity-70 cursor-not-allowed' : ''}`}
                     placeholder={t('pt.sessionsPlaceholder')}
                   />
                 </div>
@@ -1316,7 +1342,9 @@ function PTPageContent() {
                   step="0.01"
                   value={formData.totalPrice}
                   onChange={(e) => setFormData({ ...formData, totalPrice: parseFloat(e.target.value) || 0 })}
-                  className="w-full px-3 py-2 border rounded-lg bg-yellow-50 dark:bg-yellow-900/50 border-yellow-300 dark:border-yellow-600 dark:text-white"
+                  readOnly={ptLocked}
+                  data-pt-locked={ptLocked ? '1' : undefined}
+                  className={`w-full px-3 py-2 border rounded-lg bg-yellow-50 dark:bg-yellow-900/50 border-yellow-300 dark:border-yellow-600 dark:text-white ${ptLocked ? 'opacity-70 cursor-not-allowed' : ''}`}
                   placeholder={isDayUse ? 'أدخل سعر الجلسة' : t('pt.totalPricePlaceholder')}
                 />
               </div>
@@ -1397,7 +1425,9 @@ function PTPageContent() {
                     type="text"
                     value={formData.expiryDate}
                     onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
-                    className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg font-mono dark:bg-gray-700 dark:text-white"
+                    readOnly={ptLocked}
+                    data-pt-locked={ptLocked ? '1' : undefined}
+                    className={`w-full px-3 py-2 border dark:border-gray-600 rounded-lg font-mono dark:bg-gray-700 dark:text-white ${ptLocked ? 'opacity-70 cursor-not-allowed' : ''}`}
                     placeholder={t('pt.expiryDatePlaceholder')}
                     pattern="\d{4}-\d{2}-\d{2}"
                   />
@@ -1405,7 +1435,17 @@ function PTPageContent() {
               )}
             </div>
 
-            {!isDayUse && (
+            {ptLocked && (
+              <div data-pt-lock-note className="p-2 bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-900/50 rounded-lg text-xs text-amber-800 dark:text-amber-300">
+                {packages.length === 0
+                  ? tr('مفيش باقات برايفت متسجلة — الأدمن يضيفها من الإعدادات الأول.', 'No PT packages yet — an admin must add them in settings first.')
+                  : pkgChosen
+                  ? tr('الحصص والسعر وتاريخ الانتهاء بيتحسبوا من الباقة — التعديل بالإيد للأدمن بس.', 'Sessions, price and expiry come from the package — manual editing is admin only.')
+                  : tr('اختار باقة من فوق — الحصص والسعر وتاريخ الانتهاء بيتحسبوا منها.', 'Choose a package above — sessions, price and expiry come from it.')}
+              </div>
+            )}
+
+            {!isDayUse && !ptLocked && (
               <div>
                 <p className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">{t('pt.quickAdd')}</p>
                 <div className="flex flex-wrap gap-2">

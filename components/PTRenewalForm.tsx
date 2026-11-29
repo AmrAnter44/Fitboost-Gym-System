@@ -49,6 +49,10 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
   const [coaches, setCoaches] = useState<Staff[]>([])
   const [coachesLoading, setCoachesLoading] = useState(true)
   const [packages, setPackages] = useState<any[]>([])
+  //  🔒 غير الأدمن (أونر/أدمن) لازم يختار باقة — الحصص والسعر والانتهاء من الباقة، من غير كتابة بالإيد ولا «إضافة سريعة»
+  const ptLocked = !(user?.role === 'OWNER' || user?.role === 'ADMIN')
+  const [chosenPkgDays, setChosenPkgDays] = useState<number | null>(null)
+  const [pkgChosen, setPkgChosen] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   const [createdReceipt, setCreatedReceipt] = useState<any>(null)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
@@ -171,10 +175,21 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
       packageName: pkg.name || '',
       expiryDate: calculatedExpiry || prev.expiryDate
     }))
+    setPkgChosen(true)
+    setChosenPkgDays(pkg.durationDays ? Number(pkg.durationDays) : null)
 
     setSuccessMessage(tr(`تم تطبيق باقة ${pkg.name} (${pkg.durationDays} يوم)`, `Package ${pkg.name} applied (${pkg.durationDays} days)`))
     setTimeout(() => setSuccessMessage(''), 2000)
   }
+
+  //  تاريخ البداية اتغيّر → الانتهاء يتحسب تاني من مدة الباقة (لغير الأدمن)
+  useEffect(() => {
+    if (!ptLocked || !chosenPkgDays || !/^\d{4}-\d{2}-\d{2}$/.test(formData.startDate || '')) return
+    const exp = new Date(formData.startDate)
+    exp.setDate(exp.getDate() + chosenPkgDays)
+    const v = formatDateYMD(exp)
+    setFormData(prev => (prev.expiryDate === v ? prev : { ...prev, expiryDate: v }))
+  }, [ptLocked, chosenPkgDays, formData.startDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const calculateDuration = () => {
     if (!formData.startDate || !formData.expiryDate) return null
@@ -196,6 +211,10 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (ptLocked && !pkgChosen) {
+      toast.error(tr('لازم تختار باقة الأول', 'Please choose a package first'))
+      return
+    }
     setLoading(true)
 
     if (formData.startDate && formData.expiryDate) {
@@ -408,7 +427,9 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
                     min="1"
                     value={formData.sessionsPurchased}
                     onChange={(e) => setFormData({ ...formData, sessionsPurchased: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+                    readOnly={ptLocked}
+                    data-pt-locked={ptLocked ? '1' : undefined}
+                    className={`${ptLocked ? 'opacity-70 cursor-not-allowed ' : ''}w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200`}
                     placeholder={t('pt.sessionsPlaceholder')}
                   />
                 </div>
@@ -470,7 +491,9 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
                     min="0"
                     value={formData.totalPrice}
                     onChange={(e) => setFormData({ ...formData, totalPrice: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 rounded-lg border border-green-400 dark:border-green-700 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors duration-200 font-bold"
+                    readOnly={ptLocked}
+                    data-pt-locked={ptLocked ? '1' : undefined}
+                    className={`${ptLocked ? 'opacity-70 cursor-not-allowed ' : ''}w-full px-3 py-2 rounded-lg border border-green-400 dark:border-green-700 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors duration-200 font-bold`}
                     placeholder="0.00"
                   />
                 </div>
@@ -562,13 +585,22 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
                       required
                       value={formData.expiryDate}
                       onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 font-mono"
+                      readOnly={ptLocked}
+                      data-pt-locked={ptLocked ? '1' : undefined}
+                      className={`${ptLocked ? 'opacity-70 cursor-not-allowed ' : ''}w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 font-mono`}
                       placeholder={t('pt.expiryDatePlaceholder')}
                       pattern="\d{4}-\d{2}-\d{2}"
                     />
                   </div>
                 </div>
 
+                {ptLocked ? (
+                <div data-pt-lock-note className="mb-3 p-2 bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-900/50 rounded-lg text-xs text-amber-800 dark:text-amber-300">
+                  {pkgChosen
+                    ? tr('الحصص والسعر وتاريخ الانتهاء بيتحسبوا من الباقة — التعديل بالإيد للأدمن بس.', 'Sessions, price and expiry come from the package — manual editing is admin only.')
+                    : tr('اختار باقة — الحصص والسعر وتاريخ الانتهاء بيتحسبوا منها.', 'Choose a package — sessions, price and expiry come from it.')}
+                </div>
+                ) : (
                 <div className="mb-3">
                   <p className="text-xs font-bold mb-2 text-gray-700 dark:text-gray-300">{t('pt.quickAdd')}</p>
                   <div className="flex flex-wrap gap-2">
@@ -584,6 +616,7 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
                     ))}
                   </div>
                 </div>
+                )}
 
                 {duration !== null && formData.expiryDate && (
                   <div className="bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-200 dark:ring-primary-900/50 rounded-lg p-2">

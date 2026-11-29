@@ -18,6 +18,7 @@ import { LoadingScreen } from '../../components/Spinner'
 import FullReportExportButton from '../../components/FullReportExportButton'
 import { isPTReceipt, isMoreReceipt, isFloorReceipt } from '../../lib/translateReceiptType'
 import { countsAsRevenue } from '../../lib/revenueFilters'
+import { normalizePaymentMethod } from '../../lib/paymentHelpers'
 import GenderCountPills, { type GenderFilter, type GenderCounts } from '../../components/GenderCountPills'
 
 export const dynamic = 'force-dynamic'
@@ -314,6 +315,28 @@ const tableTrCls = 'hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors
 
 // =========== REVENUE TAB ===========
 function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFilter, setTypeFilter, formatDate, formatCurrency, direction, locale, t }: any) {
+  //  💳 وسيلة الدفع بالاسم بدل النص الخام ({"methods":[...]}) — والدفع المقسوم: «كاش 500 + إنستاباي 300»
+  const pmName = (m: string) => {
+    const ar: Record<string, string> = { cash: 'كاش', visa: 'فيزا', instapay: 'إنستاباي', wallet: 'محفظة', points: 'نقاط' }
+    const en: Record<string, string> = { cash: 'Cash', visa: 'Visa', instapay: 'InstaPay', wallet: 'Wallet', points: 'Points' }
+    const key = String(m || '').toLowerCase()
+    return (locale === 'ar' ? ar : en)[key] || m
+  }
+  const pmMethods = (r: any): { method: string; amount: number }[] => {
+    try {
+      return normalizePaymentMethod(r.paymentMethod || 'cash', r.amount || 0).methods
+        .filter(x => x && x.method)
+        .map(x => ({ method: String(x.method).toLowerCase(), amount: Number(x.amount) || 0 }))
+    } catch {
+      return [{ method: String(r.paymentMethod || 'cash').toLowerCase(), amount: r.amount || 0 }]
+    }
+  }
+  const pmLabel = (r: any) => {
+    const ms = pmMethods(r)
+    if (ms.length === 0) return '-'
+    if (ms.length === 1) return pmName(ms[0].method)
+    return ms.map(x => `${pmName(x.method)} ${x.amount}`).join(' + ')
+  }
   const toast = useToast()
   const gender = React.useContext(GenderReportContext)
   // 🗓️ جلب الإيصالات في النطاق المحدد بس — بدل تحميل كل إيصالات التاريخ كله
@@ -329,7 +352,7 @@ function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFil
       const d = new Date(r.createdAt)
       if (d < from || d > to) return false
       //  بنعرض كل الإيصالات بما فيها الملغية — الملغي بيتعلّم عليه X أحمر
-      if (paymentFilter !== 'all' && (r.paymentMethod || '').toLowerCase() !== paymentFilter) return false
+      if (paymentFilter !== 'all' && !pmMethods(r).some(x => x.method === paymentFilter)) return false
       if (typeFilter !== 'all' && r.type !== typeFilter) return false
       if (!gender.receiptOk(r)) return false
       return true
@@ -344,7 +367,7 @@ function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFil
   const netTotal = total - refundsTotal // الصافي بعد المرتجعات
 
   const receiptTypes = useMemo(() => [...new Set(receipts.map((r: any) => r.type).filter(Boolean))], [receipts])
-  const paymentMethods = useMemo(() => [...new Set(receipts.map((r: any) => (r.paymentMethod || '').toLowerCase()).filter(Boolean))], [receipts])
+  const paymentMethods = useMemo(() => [...new Set(receipts.flatMap((r: any) => pmMethods(r).map(x => x.method)).filter(Boolean))] as string[], [receipts]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const getClientName = (r: any) => {
     try {
@@ -372,7 +395,7 @@ function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFil
         const voided = isVoided(r)
         const cancelled = refunded || voided
         const status = refunded ? (locale === 'ar' ? 'مرتجع ✗' : 'Refunded ✗') : voided ? (locale === 'ar' ? 'ملغي ✗' : 'Cancelled ✗') : ''
-        const row = ws.addRow([r.receiptNumber || '-', formatDate(r.createdAt), r.type || '-', r.amount || 0, r.paymentMethod || '-', getClientName(r), r.staffName || '-', status])
+        const row = ws.addRow([r.receiptNumber || '-', formatDate(r.createdAt), r.type || '-', r.amount || 0, pmLabel(r), getClientName(r), r.staffName || '-', status])
         if (cancelled) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE7E7' } }
         else if (i % 2 === 0) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } }
         row.alignment = { horizontal: 'center', vertical: 'middle' }
@@ -405,7 +428,7 @@ function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFil
           <label className={labelCls}>{t('reports.paymentMethod' as any)}</label>
           <select value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)} className={inputCls}>
             <option value="all">{t('reports.all' as any)}</option>
-            {paymentMethods.map((m: string) => <option key={m} value={m}>{m}</option>)}
+            {paymentMethods.map((m: string) => <option key={m} value={m}>{pmName(m)}</option>)}
           </select>
         </div>
         <div>
@@ -459,7 +482,7 @@ function RevenueTab({ dateFrom, dateTo, paymentFilter, setPaymentFilter, typeFil
                     </div>
                   </td>
                   <td className={`${tableTdCls} font-bold ${cancelled ? 'text-red-500 dark:text-red-400 line-through' : 'text-green-600 dark:text-green-400'}`}>{formatCurrency(r.amount || 0)}</td>
-                  <td className={tableTdCls}>{r.paymentMethod || '-'}</td>
+                  <td className={tableTdCls}>{pmLabel(r)}</td>
                   <td className={tableTdCls}>
                     {(() => {
                       let d: any = {}
