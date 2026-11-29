@@ -488,15 +488,27 @@ function urlPath(u: string): string {
  */
 export async function captureFace(conn: GateConnection, timeoutMs = 30_000): Promise<Buffer> {
   const deadline = Date.now() + timeoutMs
-  const xml =
+  const condXml = (dataType: 'binary' | 'url') =>
     `<CaptureFaceDataCond version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">` +
-    `<captureInfrared>false</captureInfrared><dataType>binary</dataType></CaptureFaceDataCond>`
-  const res = await request(conn, 'POST', '/ISAPI/AccessControl/CaptureFaceData', xml, {
-    timeoutMs: timeoutMs + 5000,
-    contentType: 'application/xml',
-  })
-  if (res.status < 200 || res.status >= 300) {
-    throw new HikvisionError(`التقاط الوش: ${faceHint(rawFailure(res))} (${describeFailure(res)})`, res.status, res.body, 'device')
+    `<captureInfrared>false</captureInfrared><dataType>${dataType}</dataType></CaptureFaceDataCond>`
+
+  //  موديلات زي DS-K1T342 (Value series) بترفض dataType=binary وبتقبل url بس —
+  //  بنجرّب binary الأول، ولو الجهاز رفض الطلب نفسه نعيد بـ url.
+  let res: RawResponse | null = null
+  let lastFailure = ''
+  for (const dataType of ['binary', 'url'] as const) {
+    const r = await request(conn, 'POST', '/ISAPI/AccessControl/CaptureFaceData', condXml(dataType), {
+      timeoutMs: Math.max(5000, deadline - Date.now()) + 5000,
+      contentType: 'application/xml',
+    })
+    const rejected = (r.status < 200 || r.status >= 300) || (!isJpeg(r.raw) && !/multipart/i.test(String(r.headers['content-type'] ?? '')) && isFailure(r))
+    if (!rejected) { res = r; break }
+    lastFailure = `${faceHint(rawFailure(r))} (${describeFailure(r)})`
+    console.error('[gates] CaptureFaceData', dataType, 'rejected:', describeFailure(r), r.body.slice(0, 300))
+    if (r.status === 401) break
+  }
+  if (!res) {
+    throw new HikvisionError(`التقاط الوش: ${lastFailure}`, undefined, undefined, 'device')
   }
 
   const fetchUrl = async (u: string): Promise<Buffer> => {
