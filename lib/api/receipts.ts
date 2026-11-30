@@ -55,6 +55,7 @@ export interface ReceiptsPage {
 }
 
 export interface ReceiptsServerQuery {
+  receiptId?: string // إيصال واحد بعينه (لينك من بروفايل العضو)
   page: number
   pageSize: number
   search?: string
@@ -70,6 +71,7 @@ export async function fetchReceiptsServerPage(q: ReceiptsServerQuery): Promise<R
   if (q.search) params.set('search', q.search)
   if (q.types && q.types.length > 0) params.set('types', q.types.join(','))
   if (q.payment) params.set('payment', q.payment)
+  if (q.receiptId) params.set('receiptId', q.receiptId)
 
   const response = await fetch(`/api/receipts?${params.toString()}`)
 

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
+import { parseDueDate } from '../../../lib/ptDueDate'
+import { cleanCoachName, coachNamesFor, findCoachByName } from '../../../lib/coachNames'
 import { activatePendingPTIfNeeded } from '../../../lib/ptPendingRenewal'
 import { requirePermission, verifyAuth, isPtCommissionManagerScope } from '../../../lib/auth'
 import {
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
         whereClause = {
           OR: [
             { coachUserId: user.userId },
-            { coachName: coachStaff.name }
+            { coachName: { in: await coachNamesFor(coachStaff.name) } }
           ]
         }
       } else {
@@ -262,10 +264,7 @@ export async function POST(request: Request) {
     // البحث عن الكوتش بالاسم لربط coachUserId
     let coachUserId = null
     if (coachName) {
-      const coachStaff = await prisma.staff.findFirst({
-        where: { name: coachName },
-        include: { user: true }
-      })
+      const coachStaff = await findCoachByName(coachName)
 
       if (coachStaff && coachStaff.user) {
         coachUserId = coachStaff.user.id
@@ -283,6 +282,7 @@ export async function POST(request: Request) {
       coachUserId,  // ✅ ربط الكوتش بـ userId
       pricePerSession,
       remainingAmount: remainingAmount || 0,  // ✅ الباقي من الفلوس
+      remainingDueDate: remainingAmount > 0 ? parseDueDate(body.remainingDueDate) : null,  // 📅 ميعاد دفع الباقي
       //  🔒 حد الحصص لحد دفع الباقي
       unpaidSessionsLockAt: computeUnpaidLockAt(sessionsPurchased, sessionsLimitUntilPaid, remainingAmount || 0),
       startDate: startDate ? new Date(startDate) : null,
@@ -579,10 +579,8 @@ export async function PUT(request: Request) {
       //  وإلا الكوتش القديم يفضل شايف العميل (الكوتش بيشوف عملاءه بالـ userId أو الاسم)
       if (data.coachName !== undefined) {
         const cur = await prisma.pT.findUnique({ where: { ptNumber: parseInt(ptNumber) }, select: { coachName: true } })
-        if (cur && cur.coachName !== data.coachName) {
-          const newCoach = data.coachName
-            ? await prisma.staff.findFirst({ where: { name: data.coachName }, include: { user: { select: { id: true } } } })
-            : null
+        if (cur && cleanCoachName(cur.coachName) !== cleanCoachName(data.coachName)) {
+          const newCoach = await findCoachByName(data.coachName)
           updateData.coachUserId = newCoach?.user?.id ?? null
         }
       }
@@ -600,6 +598,9 @@ export async function PUT(request: Request) {
         }
       }
       if (data.remainingAmount !== undefined) updateData.remainingAmount = parseFloat(data.remainingAmount)
+      //  📅 ميعاد دفع الباقي — بيتمسح لو مابقاش فيه باقي
+      if (Number.isFinite(updateData.remainingAmount) && updateData.remainingAmount <= 0) updateData.remainingDueDate = null
+      else if (data.remainingDueDate !== undefined) updateData.remainingDueDate = parseDueDate(data.remainingDueDate)
 
       //  🔒 حد الحصص لحد دفع الباقي — بنلمس العمود بس لو الفورم بعت الحقل
       if (data.sessionsLimitUntilPaid !== undefined) {

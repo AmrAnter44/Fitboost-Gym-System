@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { requirePermission } from '../../../../lib/auth'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../../lib/ownSales'
 
 // GET - جلب متابعات زائر معين أو جميع المتابعات
 
@@ -274,7 +276,7 @@ export async function PUT(request: Request) {
     const user = await requirePermission(request, 'canCreateFollowUp')
 
     const body = await request.json()
-    const { id, notes, contacted, nextFollowUpDate, result, assignedTo, priority, stage, contactCount, lastContactedAt } = body
+    const { id, notes, contacted, nextFollowUpDate, result, priority, stage, contactCount, lastContactedAt } = body
 
     if (!id) {
       return NextResponse.json(
@@ -288,6 +290,15 @@ export async function PUT(request: Request) {
       where: { id },
       select: { assignedTo: true, contacted: true }
     })
+
+    //  🧑‍💼 السيلز العادي مايحوّلش المتابعة لحد تاني
+    const assignedTo = body.assignedTo
+    if (assignedTo !== undefined) {
+      const ownId = await getOwnSalesId(user)
+      if (ownId && !repMayChangeSales(ownId, currentFollowUp?.assignedTo || null, assignedTo || null)) {
+        return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+      }
+    }
 
     const updateData: any = {}
     if (notes !== undefined) updateData.notes = notes.trim()

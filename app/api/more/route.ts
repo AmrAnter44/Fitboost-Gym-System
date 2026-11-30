@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
+import { cleanCoachName, coachNamesFor, findCoachByName } from '../../../lib/coachNames'
 import { requirePermission, verifyAuth } from '../../../lib/auth'
 import {
   type PaymentMethod,
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
         whereClause = {
           OR: [
             { coachUserId: user.userId },
-            { coachName: coachStaff.name }
+            { coachName: { in: await coachNamesFor(coachStaff.name) } }
           ]
         }
       } else {
@@ -212,10 +213,7 @@ export async function POST(request: Request) {
     // البحث عن المدرب بالاسم لربط coachUserId
     let coachUserId = null
     if (coachName) {
-      const coachStaff = await prisma.staff.findFirst({
-        where: { name: coachName },
-        include: { user: true }
-      })
+      const coachStaff = await findCoachByName(coachName)
 
       if (coachStaff && coachStaff.user) {
         coachUserId = coachStaff.user.id
@@ -474,7 +472,15 @@ export async function PUT(request: Request) {
     const allowedFields: any = {}
     if (updateData.clientName !== undefined) allowedFields.clientName = String(updateData.clientName)
     if (updateData.phone !== undefined) allowedFields.phone = String(updateData.phone)
-    if (updateData.coachName !== undefined) allowedFields.coachName = String(updateData.coachName)
+    if (updateData.coachName !== undefined) {
+      allowedFields.coachName = String(updateData.coachName)
+      //  🔁 نقل الاشتراك لكوتش تاني: حسابه لازم يتنقل مع الاسم (زي الـ PT) —
+      //  وإلا الكوتش القديم يفضل شايف الاشتراك
+      if (cleanCoachName(existingMore.coachName) !== cleanCoachName(allowedFields.coachName)) {
+        const newCoach = await findCoachByName(allowedFields.coachName)
+        allowedFields.coachUserId = newCoach?.user?.id ?? null
+      }
+    }
     if (updateData.sessionsPurchased !== undefined) allowedFields.sessionsPurchased = parseInt(updateData.sessionsPurchased)
     if (updateData.sessionsRemaining !== undefined) allowedFields.sessionsRemaining = parseInt(updateData.sessionsRemaining)
     if (updateData.pricePerSession !== undefined) allowedFields.pricePerSession = parseFloat(updateData.pricePerSession)

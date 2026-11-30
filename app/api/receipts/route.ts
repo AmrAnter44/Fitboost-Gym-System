@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
+import { coachNamesFor } from '../../../lib/coachNames'
 import { requireAnyPermission, isPtCommissionManagerScope } from '../../../lib/auth'
 import { withMemberNumbers } from '../../../lib/memberLookup'
 
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
 
         // جلب كل PT records الخاصة بهذا الكوتش (بالـ userId أو بالاسم)
         const whereClause: any = coachStaff
-          ? { OR: [{ coachUserId: user.userId }, { coachName: coachStaff.name }] }
+          ? { OR: [{ coachUserId: user.userId }, { coachName: { in: await coachNamesFor(coachStaff.name) } }] }
           : { coachUserId: user.userId }
 
         const coachPTs = await prisma.pT.findMany({
@@ -201,7 +202,11 @@ export async function GET(request: Request) {
       const typesParam = searchParams.get('types') // قائمة مفصولة بفواصل (فلتر النوع)
       const payment = (searchParams.get('payment') || '').trim()
 
+      //  🔗 إيصال واحد بعينه (لينك من بروفايل العضو) — بالـ id عشان البحث بالرقم بيجيب إيصالات تانية
+      const receiptId = (searchParams.get('receiptId') || '').trim()
+
       const where: Record<string, unknown> = {}
+      if (receiptId) where.id = receiptId
       if (typesParam) {
         const types = typesParam.split(',').filter(Boolean)
         if (types.length > 0) where.type = { in: types }
@@ -238,7 +243,8 @@ export async function GET(request: Request) {
         prisma.receipt.aggregate({
           _sum: { amount: true },
           _count: true,
-          where: { ...where, isCancelled: false, createdAt: { gte: startOfToday, lt: endOfToday } },
+          //  كروت «النهاردة» تفضل على كل الإيصالات وإحنا عارضين إيصال واحد
+          where: { ...(receiptId ? {} : where), isCancelled: false, createdAt: { gte: startOfToday, lt: endOfToday } },
         }),
       ])
       const hasMore = page * pageSize < total

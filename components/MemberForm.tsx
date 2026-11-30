@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import PaymentMethodSelector from '../components/Paymentmethodselector'
 import CoachSelector from './CoachSelector'
 import SalesStaffSelector from './SalesStaffSelector'
+import { ownSalesId } from '../lib/ownSales'
 import MedicalHistoryEditor from './MedicalHistoryEditor'
 import type { MedicalEntry } from '../lib/medicalHistory'
 import ImageUpload from './ImageUpload'
@@ -39,7 +40,7 @@ interface MemberFormProps {
 export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefillData, hidePhone = false }: MemberFormProps) {
   const { user, hasPermission } = usePermissions()
   //  🧑‍💼 حساب سيلز عادي: العضو اللي بيفتحه بيتسجل باسمه (مسؤول السيلز والأدمن يختاروا)
-  const isSalesRep = !!user?.isSales && !!user?.staffId && !hasPermission('canManageSales')
+  const isSalesRep = !!ownSalesId(user, hasPermission('canManageSales'))
   const phoneLocked = hidePhone && !!prefillData?.phone
   // كل المستخدمين يقدروا يعدلوا التواريخ في فورم إضافة العضو
   const canEditDates = true
@@ -51,6 +52,7 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
   const { settings } = useServiceSettings()
   const queryClient = useQueryClient()
   const [loading, setLoading] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false) //  الصورة بتترفع/بتتفحص على البوابة
   // كود الدولة للرقم الأساسي والاحتياطي (الافتراضي مصر)
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY.code)
   const [backupCountryCode, setBackupCountryCode] = useState(DEFAULT_COUNTRY.code)
@@ -1142,6 +1144,7 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-5">
         <ImageUpload
           gateCapture
+          onBusyChange={setPhotoBusy}
           currentImage={imagePreview || null}
           onImageChange={(imageUrl) => {
             if (imageUrl) {
@@ -1542,7 +1545,7 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
       <div className="flex gap-3">
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || photoBusy}
           className="flex-1 bg-primary-500 hover:bg-primary-600 text-primary-contrast font-bold py-3 rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {loading ? (

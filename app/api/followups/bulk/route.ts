@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth, requirePermission } from '@/lib/auth'
+import { getOwnSalesId } from '@/lib/salesRep'
+import { REP_CHANGE_ERROR } from '@/lib/ownSales'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +46,9 @@ export async function POST(request: Request) {
 
     switch (action) {
       case 'assign':
+        if (await getOwnSalesId(user)) {
+          return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+        }
         if (!data || !data.assignedTo) {
           return NextResponse.json(
             { error: 'Missing assignedTo in data' },

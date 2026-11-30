@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { coachNamesFor } from '../../../../lib/coachNames'
 import { verifyAuth } from '../../../../lib/auth'
 import { isPaymentLocked, paymentLockMessage } from '../../../../lib/sessionPaymentLimit'
 
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
 
     const isMyClient =
       more.coachUserId === user.userId ||
-      (coachStaff?.name && more.coachName === coachStaff.name)
+      (await coachNamesFor(coachStaff?.name)).includes(more.coachName)
 
     if (!isMyClient) {
       return NextResponse.json(

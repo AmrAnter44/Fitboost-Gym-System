@@ -532,6 +532,8 @@ function migrateDatabase(dbPath) {
       { col: 'dailySessionTargetMax', def: 'INTEGER' },
       //  آخر شهر (YYYY-MM) اتبعت فيه إشعار "قفل التارجت الشهري" — لمنع تكرار الإشعار
       { col: 'coachTargetReachedMonth', def: 'TEXT' },
+      //  📷 صورة الموظف — بتترفع للبوابات
+      { col: 'profileImage', def: 'TEXT' },
     ];
     for (const { col, def } of staffHrCols) {
       if (!columnExists(db, 'Staff', col)) {
@@ -650,6 +652,7 @@ function migrateDatabase(dbPath) {
       // 💪 مميزات اشتراك PT (فريز/ترقية) — غيابها بيفشّل قراءة الإعدادات وترقية الـ PT
       { col: 'ptFreezeEnabled',            def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'ptUpgradeEnabled',           def: 'INTEGER NOT NULL DEFAULT 0' },
+      { col: 'moreUpgradeEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' }, // ترقية باقة المزيد
       // 💆 مواعيد تشغيل الاسبا — يمنع الحجز بره الميعاد (السيستم + الأبليكشن)
       { col: 'spaOpenTime',                def: "TEXT DEFAULT '10:00'" },
       { col: 'spaCloseTime',               def: "TEXT DEFAULT '22:00'" },
@@ -1845,6 +1848,7 @@ function migrateDatabase(dbPath) {
       { col: 'freezeUntil',   def: 'DATETIME' },
       //  🔁 تجديد PT مؤجّل — باقة معلّقة تتفعّل لما الحصص الحالية تخلص
       { col: 'pendingRenewalData', def: 'TEXT' },
+      { col: 'remainingDueDate', def: 'DATETIME' }, // 📅 ميعاد دفع الباقي
       { col: 'unpaidSessionsLockAt', def: 'INTEGER' }, // 🔒 حد الحصص لحد دفع الباقي
     ];
     for (const { col, def } of ptCols) {

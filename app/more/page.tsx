@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useToast } from '@/contexts/ToastContext'
@@ -14,6 +15,7 @@ import PaymentMethodSelector from '@/components/Paymentmethodselector'
 import type { PaymentMethod as PaymentMethodType } from '@/lib/paymentHelpers'
 import { LoadingScreen } from '@/components/Spinner'
 import MoreScanPanel from '@/components/MoreScanPanel'
+import MoreUpgradeForm from '@/components/MoreUpgradeForm'
 import { sessionsLeftBeforePayment } from '@/lib/sessionPaymentLimit'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
@@ -141,6 +143,7 @@ export default function MorePage() {
     notes: ''
   })
   const [editSubmitting, setEditSubmitting] = useState(false)
+  const [upgradeMore, setUpgradeMore] = useState<More | null>(null)
   // 🔒 حد الحصص لحد دفع الباقي — بيتبعت للـ API بس لو الموظف غيّره (عشان الحفظ العادي ما يفكّش القفل)
   const [editSessionsLimit, setEditSessionsLimit] = useState('')
   const [editSessionsLimitTouched, setEditSessionsLimitTouched] = useState(false)
@@ -207,9 +210,7 @@ export default function MorePage() {
 
     fetchMoreSubscriptions()
     fetchStaff()
-    fetch('/api/staff?scope=names').then(r => (r.ok ? r.json() : null)).then((d: any) => {
-      if (Array.isArray(d)) setActiveStaffNames(d.filter((x: any) => x.isActive !== false).map((x: any) => String(x.name || '').trim()))
-    }).catch(() => {})
+    fetchActiveStaffNames()
     fetchPackages()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.moreEnabled, authLoading, user])
@@ -241,23 +242,43 @@ export default function MorePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [editingMore, paymentMore, showAddForm, showSessionForm, showRenewForm])
 
-  const fetchMoreSubscriptions = async () => {
+  //  silent = تحديث في الخلفية: من غير شاشة تحميل ولا رسايل خطأ
+  const fetchMoreSubscriptions = async (silent = false) => {
     try {
-      setLoading(true)
+      if (!silent) setLoading(true)
       const response = await fetch('/api/more')
       if (response.ok) {
         const data = await response.json()
         setMoreSubscriptions(data)
-      } else {
+      } else if (!silent) {
         toast.error(t('more.fetchError'))
       }
     } catch (error) {
       console.error('Error fetching More subscriptions:', error)
-      toast.error(t('more.fetchError'))
+      if (!silent) toast.error(t('more.fetchError'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
+
+  const fetchActiveStaffNames = () =>
+    fetch('/api/staff?scope=names').then(r => (r.ok ? r.json() : null)).then((d: any) => {
+      if (Array.isArray(d)) setActiveStaffNames(d.filter((x: any) => x.isActive !== false).map((x: any) => String(x.name || '').trim()))
+    }).catch(() => {})
+
+  //  🔄 لما ترجع للصفحة (مثلاً بعد تغيير اسم كوتش من تاب الموظفين) القايمة والفلتر يتحدّثوا
+  useRefreshOnReturn(() => {
+    fetchMoreSubscriptions(true)
+    fetchActiveStaffNames()
+    fetchStaff()
+  }, !authLoading && !!settings.moreEnabled && hasPermission('canViewMore'))
+
+  //  الكوتش المختار في الفلتر اسمه اتغيّر؟ نرجّع الفلتر لـ «كل الكوتشات» بدل قايمة فاضية
+  useEffect(() => {
+    if (filterCoach && moreSubscriptions.length > 0 && !moreSubscriptions.some(s => (s.coachName || '').trim() === filterCoach)) {
+      setFilterCoach('')
+    }
+  }, [moreSubscriptions, filterCoach])
 
   const fetchStaff = async () => {
     try {
@@ -320,7 +341,7 @@ export default function MorePage() {
     }
 
     if (filterCoach) {
-      filtered = filtered.filter(sub => sub.coachName === filterCoach)
+      filtered = filtered.filter(sub => (sub.coachName || '').trim() === filterCoach)
     }
 
     if (filterSessions === 'low') {
@@ -1065,7 +1086,7 @@ export default function MorePage() {
           >
             <option value="">{locale === 'ar' ? 'كل الكوتشات' : 'All Coaches'}</option>
             {/*  الموظف الغير نشط أو الممسوح مايظهرش هنا */}
-            {(Array.from(new Set(moreSubscriptions.map(s => s.coachName).filter((name): name is string => !!name && (!activeStaffNames || activeStaffNames.includes(name.trim()))))) as string[]).sort().map(coach => (
+            {(Array.from(new Set(moreSubscriptions.map(s => (s.coachName || '').trim()).filter((name): name is string => !!name && (!activeStaffNames || activeStaffNames.includes(name.trim()))))) as string[]).sort().map(coach => (
               <option key={coach} value={coach}>{coach}</option>
             ))}
           </select>
@@ -1327,6 +1348,16 @@ export default function MorePage() {
                       {IconRefresh}
                       <span>{locale === 'ar' ? 'تجديد' : 'Renew'}</span>
                     </button>
+                    {/* ترقية — مش متاحة للاشتراك المنتهي (لازم يجدّد) ولا للكوتش */}
+                    {settings.moreUpgradeEnabled && user?.role !== 'COACH' && !expired && !inactive && (
+                      <button
+                        onClick={() => setUpgradeMore(sub)}
+                        className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
+                      >
+                        <svg className="w-5 h-5" {...stroke} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18"/></svg>
+                        <span>{locale === 'ar' ? 'ترقية' : 'Upgrade'}</span>
+                      </button>
+                    )}
                     {(sub.remainingAmount || 0) > 0 && (
                       <button
                         onClick={() => handleOpenPayment(sub)}
@@ -1369,6 +1400,23 @@ export default function MorePage() {
             )
           })}
         </div>
+      )}
+
+      {/* Upgrade Modal */}
+      {upgradeMore && (
+        <MoreUpgradeForm
+          session={upgradeMore}
+          onClose={() => setUpgradeMore(null)}
+          onSuccess={(res) => {
+            setUpgradeMore(null)
+            fetchMoreSubscriptions(true)
+            toast.success(
+              locale === 'ar'
+                ? `تمت الترقية — المدفوع: ${res.upgradeFee} ج (إيصال #${res.receiptNumber})`
+                : `Upgraded — paid: ${res.upgradeFee} EGP (receipt #${res.receiptNumber})`
+            )
+          }}
+        />
       )}
 
       {/* Sessions & Signatures Modal */}

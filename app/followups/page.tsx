@@ -122,6 +122,8 @@ function FollowUpsPageContent() {
   const { hasPermission, loading: permissionsLoading, user, permissions } = usePermissions()
   // 💼 صلاحية مسؤول السيلز — مخصصة لإدارة كل حاجة في تاب إدارة السيلز
   const canManageSales = hasPermission('canManageSales')
+  // 💰 تاب التحصيل/العمولات: الإدارة ومسؤول السيلز، والسيلز لعمولته هو — مش الريسبشن (السيرفر بيطبّق نفس القاعدة)
+  const canSeeCollection = canManageSales || user?.role === 'MANAGER' || !!user?.isSales
   //  إخفاء أرقام المتابعات (مشفّرة في القوايم وجوّه نافذة المتابعة)
   //  قيد إخفاء الأرقام: قيمة خام (مش hasPermission اللي بيتخطّى للأونر/الأدمن) — الأدمن يشوف عادي
   const hideNumbers = permissions?.hideFollowUpNumbers === true
@@ -501,6 +503,9 @@ function FollowUpsPageContent() {
   const [assignedStaffFilter, setAssignedStaffFilter] = useState('all') //  فلتر بموظف سيلز محدد
   const [dateFromFilter, setDateFromFilter] = useState('') //  فلتر تاريخ من (YYYY-MM-DD)
   const [dateToFilter, setDateToFilter] = useState('')   //  فلتر تاريخ إلى (YYYY-MM-DD)
+  //  🆕 تاريخ إضافة الزائر نفسه (من / إلى) — بيظهر وبيشتغل بس مع فلتر «زوار»
+  const [visitorAddedFrom, setVisitorAddedFrom] = useState('')
+  const [visitorAddedTo, setVisitorAddedTo] = useState('')
   //  📞 السيلز المختار في «موظف السيلز» اتواصل مع كام شخص (النهاردة / الشهر / الفترة) — من السيرفر
   const contactStatsStaffId = assignedStaffFilter !== 'all' && assignedStaffFilter !== '__unassigned__' ? assignedStaffFilter : ''
   type ContactStat = { people: number; contacts: number; whatsapp: number; call: number }
@@ -672,6 +677,24 @@ function FollowUpsPageContent() {
   //  فلتر «من تاريخ / إلى تاريخ»: الأعضاء بتاريخ الانتهاء، وباقي المتابعات بتاريخ الإضافة
   const getFollowUpRangeTime = useCallback((fu: FollowUp) =>
     getMemberExpiry(fu) ?? new Date(fu.createdAt).getTime(), [getMemberExpiry])
+
+  //  🆕 فلتر «تاريخ إضافة الزائر»: بتاريخ إضافة الزائر نفسه مش تاريخ المتابعة
+  //  (زائر اتضاف من شهر واتعملت له متابعة النهارده بيفضل بتاريخ الشهر اللي فات).
+  //  مالوش أي أثر طول ما فلتر «زوار» مش مختار — لأن خاناته ساعتها مخفية.
+  const matchesVisitorAdded = useCallback((fu: FollowUp) => {
+    if (sourceFilter !== 'visitors' || (!visitorAddedFrom && !visitorAddedTo)) return true
+    //  الزائر اللي مالوش متابعة: صفه بياخد تاريخ إضافته في fu.createdAt
+    const added = new Date(fu.visitor.createdAt || fu.createdAt).getTime()
+    if (visitorAddedFrom) {
+      const [y, m, d] = visitorAddedFrom.split('-').map(Number)
+      if (added < new Date(y, m - 1, d, 0, 0, 0, 0).getTime()) return false
+    }
+    if (visitorAddedTo) {
+      const [y, m, d] = visitorAddedTo.split('-').map(Number)
+      if (added > new Date(y, m - 1, d, 23, 59, 59, 999).getTime()) return false
+    }
+    return true
+  }, [sourceFilter, visitorAddedFrom, visitorAddedTo])
 
   //  تحسين الأداء: تنظيف رقم التليفون (memoized)
   const normalizePhone = useCallback((phone: string) => {
@@ -1255,6 +1278,11 @@ function FollowUpsPageContent() {
     } catch {}
   }, [])
 
+  //  مش مسموح له بتاب التحصيل (مثلاً فاضل مفتوح من حساب تاني على نفس الجهاز) → قايمة المتابعات
+  useEffect(() => {
+    if (!permissionsLoading && user && viewMode === 'collection' && !canSeeCollection) setViewMode('list')
+  }, [permissionsLoading, user, viewMode, canSeeCollection])
+
   useEffect(() => {
     if (searchParams.get('view') === 'list') {
       setViewMode('list')
@@ -1580,7 +1608,7 @@ function FollowUpsPageContent() {
           }
         }
 
-        return matchesSearch && matchesId && matchesResult && matchesContacted && matchesPriority && matchesSource && matchesGender && matchesSocial && matchesSales && matchesAssignedStaff && matchesDateRange
+        return matchesSearch && matchesId && matchesResult && matchesContacted && matchesPriority && matchesSource && matchesGender && matchesSocial && matchesSales && matchesAssignedStaff && matchesDateRange && matchesVisitorAdded(fu)
       })
       .sort((a, b) => {
         if (expiryPriority) {
@@ -1609,12 +1637,12 @@ function FollowUpsPageContent() {
         //  ترتيب حسب تاريخ الإضافة: الأحدث أولاً
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       })
-  }, [listFollowUps, debouncedSearchTerm, resultFilter, contactedFilter, contactMethodFilter, priorityFilter, sourceFilter, genderFilter, socialFilter, salesFilter, assignedStaffFilter, dateFromFilter, dateToFilter, expiryPriority, getFollowUpPriority, user, isMyFollowUp, isExpiringToday, getMemberExpiry, getFollowUpRangeTime, todayMidnight])
+  }, [listFollowUps, debouncedSearchTerm, resultFilter, contactedFilter, contactMethodFilter, priorityFilter, sourceFilter, genderFilter, socialFilter, salesFilter, assignedStaffFilter, dateFromFilter, dateToFilter, expiryPriority, getFollowUpPriority, user, isMyFollowUp, isExpiringToday, getMemberExpiry, getFollowUpRangeTime, matchesVisitorAdded, todayMidnight])
 
   // إعادة تعيين الصفحة للأولى عند تغيير الفلاتر
   useEffect(() => {
     setCurrentPage(1)
-  }, [debouncedSearchTerm, resultFilter, contactedFilter, contactMethodFilter, priorityFilter, sourceFilter, genderFilter, socialFilter, salesFilter, assignedStaffFilter, dateFromFilter, dateToFilter, expiryPriority])
+  }, [debouncedSearchTerm, resultFilter, contactedFilter, contactMethodFilter, priorityFilter, sourceFilter, genderFilter, socialFilter, salesFilter, assignedStaffFilter, dateFromFilter, dateToFilter, visitorAddedFrom, visitorAddedTo, expiryPriority])
 
   // حساب الصفحات
   const totalPages = Math.ceil(filteredFollowUps.length / itemsPerPage)
@@ -2069,6 +2097,8 @@ function FollowUpsPageContent() {
         }
       }
 
+      if (!matchesVisitorAdded(fu)) continue
+
       if (priority === 'today') todayCount++
       if (fu.contacted) {
         contacted++
@@ -2078,7 +2108,7 @@ function FollowUpsPageContent() {
       else notContacted++
     }
     return { myFollowUps, todayCount, notContacted, contacted, contactedWhatsapp, contactedCall }
-  }, [listFollowUps, isMyFollowUp, getFollowUpPriority, user?.isSales, canManageSales, debouncedSearchTerm, resultFilter, priorityFilter, salesFilter, assignedStaffFilter, sourceFilter, dateFromFilter, dateToFilter, isExpiringToday, getFollowUpRangeTime])
+  }, [listFollowUps, isMyFollowUp, getFollowUpPriority, user?.isSales, canManageSales, debouncedSearchTerm, resultFilter, priorityFilter, salesFilter, assignedStaffFilter, sourceFilter, dateFromFilter, dateToFilter, isExpiringToday, getFollowUpRangeTime, matchesVisitorAdded])
 
   //  قائمة مفلترة بكل الفلاتر **ما عدا** فلتر المصدر (Source) وفلتر «تم التواصل»
   //  — تُستخدم لحساب أرقام أزرار المصدر. بنتجاهل contacted هنا عشان عدّاد «أعضاء منتهين»
@@ -2158,10 +2188,10 @@ function FollowUpsPageContent() {
       dayUse: base.filter(fu => fu.visitor.source === 'invitation').length,
       invitations: base.filter(fu => fu.visitor.source === 'member-invitation').length,
       website: base.filter(fu => fu.visitor.source === 'website').length,
-      visitors: base.filter(fu => !['expired-member', 'expiring-member', 'member-invitation', 'invitation', 'website'].includes(fu.visitor.source)).length,
+      visitors: base.filter(fu => !['expired-member', 'expiring-member', 'member-invitation', 'invitation', 'website'].includes(fu.visitor.source) && matchesVisitorAdded(fu)).length,
       convertedToMembers: followUps.filter(fu => isVisitorAMember(fu.visitor.phone)).length,
     }
-  }, [followUpsFilteredExceptSource, followUps, isVisitorAMember, getFollowUpPriority, contactedFilter, isExpiringToday])
+  }, [followUpsFilteredExceptSource, followUps, isVisitorAMember, getFollowUpPriority, contactedFilter, isExpiringToday, matchesVisitorAdded])
 
   //  أعضاء عيد ميلادهم اليوم — النشطين والمنتهيين (المنتهي بيظهر عشان يتعمله عرض/خصم تجديد)
   const birthdayMembers = useMemo(() => {
@@ -2388,6 +2418,7 @@ function FollowUpsPageContent() {
             {t('followups.viewModes.analytics')}
           </button>
           )}
+          {canSeeCollection && (
           <button
             onClick={() => setViewMode('collection')}
             aria-current={viewMode === 'collection' ? 'page' : undefined}
@@ -2402,6 +2433,7 @@ function FollowUpsPageContent() {
               ? ((user?.isSales && !canManageSales) ? 'عمولتي' : 'التحصيل')
               : ((user?.isSales && !canManageSales) ? 'My Commission' : 'Collection')}
           </button>
+          )}
 
           <button
             onClick={() => setViewMode('calendar')}
@@ -3285,6 +3317,52 @@ function FollowUpsPageContent() {
           <SocialMediaFilter selected={socialFilter} onChange={setSocialFilter} locale={locale} />
         </div>
 
+        {/* 🆕 تاريخ إضافة الزائر — بيظهر بس لما تختار «زوار» */}
+        {sourceFilter === 'visitors' && (
+          <div
+            data-visitor-added
+            role="group"
+            aria-label={locale === 'ar' ? 'تاريخ إضافة الزائر' : 'Visitor added date'}
+            className="mx-3 sm:mx-4 mb-2 p-3 rounded-lg bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-200 dark:ring-primary-800 grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-2"
+          >
+            <div className="min-w-0 sm:w-44">
+              <label htmlFor="visitor-added-from" className="block text-xs font-bold mb-1 text-gray-600 dark:text-gray-300">
+                {locale === 'ar' ? 'تاريخ الإضافة من' : 'Added from'}
+              </label>
+              <input
+                id="visitor-added-from"
+                type="date"
+                value={visitorAddedFrom}
+                onChange={(e) => setVisitorAddedFrom(e.target.value)}
+                max={visitorAddedTo || undefined}
+                className="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+              />
+            </div>
+            <div className="min-w-0 sm:w-44">
+              <label htmlFor="visitor-added-to" className="block text-xs font-bold mb-1 text-gray-600 dark:text-gray-300">
+                {locale === 'ar' ? 'تاريخ الإضافة إلى' : 'Added to'}
+              </label>
+              <input
+                id="visitor-added-to"
+                type="date"
+                value={visitorAddedTo}
+                onChange={(e) => setVisitorAddedTo(e.target.value)}
+                min={visitorAddedFrom || undefined}
+                className="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+              />
+            </div>
+            {(visitorAddedFrom || visitorAddedTo) && (
+              <button
+                type="button"
+                onClick={() => { setVisitorAddedFrom(''); setVisitorAddedTo('') }}
+                className="min-[400px]:col-span-2 min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200"
+              >
+                {locale === 'ar' ? 'مسح تاريخ الإضافة' : 'Clear added date'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Row 3: Search + dropdowns + smart script */}
         <div className="px-3 sm:px-4 pb-3 pt-2 border-t border-gray-100 dark:border-gray-700 flex flex-wrap gap-2 items-end">
           {/*  بحث برقم العضو — منفصل، بنفس تصميم صفحة الأعضاء */}
@@ -3501,7 +3579,7 @@ function FollowUpsPageContent() {
       {viewMode === 'analytics' && <SalesDashboard />}
 
       {/* Collection View */}
-      {viewMode === 'collection' && <CollectionDashboard />}
+      {viewMode === 'collection' && canSeeCollection && <CollectionDashboard />}
 
       {/* Calendar View */}
       {viewMode === 'calendar' && (

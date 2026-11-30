@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../../lib/ownSales'
+import { findCoachByName } from '../../../../lib/coachNames'
 import { requirePermission, requireAnyPermission, verifyAuth } from '../../../../lib/auth'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../../lib/auditLog'
 
@@ -167,6 +170,17 @@ export async function PUT(request: Request) {
 
     if (!existingReceipt) {
       return NextResponse.json({ error: 'الإيصال غير موجود' }, { status: 404 })
+    }
+
+    //  🧑‍💼 السيلز العادي مايغيّرش سيلز العضو من الإيصال — قبل أي حفظ
+    if (salesStaffId !== undefined && existingReceipt.memberId) {
+      const ownId = await getOwnSalesId(user)
+      if (ownId) {
+        const owner = await prisma.member.findUnique({ where: { id: existingReceipt.memberId }, select: { salesStaffId: true } })
+        if (!repMayChangeSales(ownId, owner?.salesStaffId || null, salesStaffId || null)) {
+          return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+        }
+      }
     }
 
     // التحقق من أن رقم الإيصال الجديد غير مستخدم (إذا تم تغييره)
@@ -368,11 +382,8 @@ export async function PUT(request: Request) {
             ptData.coachName = coachName
             // ابحث عن coachUserId الجديد بناءً على الاسم
             if (coachName) {
-              const coachStaff = await prisma.staff.findFirst({
-                where: { name: coachName, isActive: true },
-                include: { user: { select: { id: true } } }
-              })
-              ptData.coachUserId = coachStaff?.user?.id || null
+              const coachStaff = await findCoachByName(coachName)
+              ptData.coachUserId = (coachStaff?.isActive && coachStaff.user?.id) || null
             } else {
               ptData.coachUserId = null
             }

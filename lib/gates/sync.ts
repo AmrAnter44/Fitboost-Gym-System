@@ -132,11 +132,39 @@ export async function syncMemberToGate(
   //  رقم العضوية هو هوية المستخدم على الجهاز — من غيره مفيش ربط ممكن
   if (!member.memberNumber) return { action: 'skipped', reason: 'مفيش رقم عضوية' }
 
+  return syncSubjectToGate(gate, {
+    id: member.id,
+    employeeNo: member.memberNumber,
+    name: member.name,
+    begin: member.startDate,
+    want: deviceValidity(member, now),
+    loadImage: async () =>
+      (await prisma.member.findUnique({ where: { id: member.id }, select: { profileImage: true } }))?.profileImage ?? null,
+  }, opts)
+}
+
+/** أي حد بيتبعت للجهاز — عضو أو موظف. */
+interface GateSubject {
+  /** Member.id أو Staff.id — مفتاح GateMemberSync */
+  id: string
+  employeeNo: string
+  name: string
+  begin: Date | null
+  want: { enabled: boolean; endTime: Date | null }
+  loadImage: () => Promise<string | null>
+}
+
+async function syncSubjectToGate(
+  gate: GateRow,
+  subject: GateSubject,
+  opts: SyncOptions = {}
+): Promise<SyncOutcome> {
+  const member = { id: subject.id, memberNumber: subject.employeeNo }
   const existing = await prisma.gateMemberSync.findUnique({
     where: { gateId_memberId: { gateId: gate.id, memberId: member.id } },
   })
 
-  const want = deviceValidity(member, now)
+  const want = subject.want
 
   //  مش مستحق ومش متبعت قبل كده → مانعملش حاجة (توفير سعة الجهاز)
   if (!want.enabled && !existing && !(opts.force && opts.all)) {
@@ -164,8 +192,8 @@ export async function syncMemberToGate(
 
   const payload = {
     employeeNo: member.memberNumber,
-    name: member.name,
-    beginTime: toDeviceTime(member.startDate ?? BEGIN_FALLBACK),
+    name: subject.name,
+    beginTime: toDeviceTime(subject.begin ?? BEGIN_FALLBACK),
     endTime: toDeviceTime(want.endTime ?? OPEN_ENDED),
     enabled: want.enabled,
   }
@@ -224,9 +252,7 @@ export async function syncMemberToGate(
   if (opts.forceFace || freshlyAdded || faceRetry) {
     try {
       const image =
-        opts.faceImage !== undefined
-          ? opts.faceImage
-          : (await prisma.member.findUnique({ where: { id: member.id }, select: { profileImage: true } }))?.profileImage
+        opts.faceImage !== undefined ? opts.faceImage : await subject.loadImage()
       const jpeg = await loadMemberFaceJpeg(image)
       if (!jpeg) {
         face = 'noPhoto'
@@ -278,6 +304,110 @@ export async function removeMemberFromGates(
   }
   return { removed, errors }
 }
+
+// ─────────────────────────────────────────────────────────────
+//  👔 الموظفين على البوابة
+//
+//  الموظف بيدخل بوشه زي العضو، بس مالوش اشتراك: مفعّل طول ما هو نشط
+//  ومخلّصش خدمته. هويته على الجهاز = كود الموظف من 9 أرقام (100000000 + رقمه)
+//  — نفس الباركود بتاعه، فمابيتلخبطش مع أرقام العضوية.
+//  بيتسجّل في GateMemberSync بالـ Staff.id مكان memberId.
+// ─────────────────────────────────────────────────────────────
+
+export const STAFF_EMPLOYEE_BASE = 100000000
+
+/** "s022" → "100000022" — null لو الكود مش رقمي */
+export function staffEmployeeNo(staffCode: string | null | undefined): string | null {
+  const n = String(staffCode ?? '').replace(/[sS]/g, '').trim()
+  if (!/^\d+$/.test(n)) return null
+  return String(STAFF_EMPLOYEE_BASE + parseInt(n, 10))
+}
+
+const STAFF_FIELDS = {
+  id: true, staffCode: true, name: true, isActive: true, terminatedAt: true, joinedDate: true,
+} as const
+
+type StaffForSync = {
+  id: string; staffCode: string; name: string; isActive: boolean
+  terminatedAt: Date | null; joinedDate: Date | null
+}
+
+function staffValidity(s: StaffForSync, now: Date): { enabled: boolean; endTime: Date | null } {
+  if (!s.isActive) return { enabled: false, endTime: null }
+  const end = s.terminatedAt ? new Date(s.terminatedAt) : null
+  if (end && !isNaN(end.getTime())) return { enabled: end > now, endTime: end }
+  return { enabled: true, endTime: null }
+}
+
+/** صورة الموظف — raw SQL عشان تشتغل حتى لو الـ Prisma client أقدم من العمود */
+async function loadStaffImage(staffId: string): Promise<string | null> {
+  try {
+    const rows: any = await prisma.$queryRawUnsafe('SELECT profileImage FROM Staff WHERE id = ? LIMIT 1', staffId)
+    return (Array.isArray(rows) && rows[0]?.profileImage) || null
+  } catch {
+    return null
+  }
+}
+
+export async function syncStaffToGate(
+  gate: GateRow,
+  staff: StaffForSync,
+  opts: SyncOptions = {}
+): Promise<SyncOutcome> {
+  const employeeNo = staffEmployeeNo(staff.staffCode)
+  if (!employeeNo) return { action: 'skipped', reason: 'كود الموظف مش رقم' }
+
+  //  كود الموظف اتغيّر → المستخدم القديم على الجهاز لازم يتشال، وإلا هيفضل يفتح بالكود القديم
+  if (!opts.dryRun) {
+    const old = await prisma.gateMemberSync.findUnique({
+      where: { gateId_memberId: { gateId: gate.id, memberId: staff.id } },
+    })
+    if (old && old.employeeNo !== employeeNo) {
+      try { await removeFromDevice(toConnection(gate), old.employeeNo) } catch { /* ممكن يكون مش موجود أصلاً */ }
+      await prisma.gateMemberSync.delete({ where: { id: old.id } }).catch(() => {})
+    }
+  }
+
+  return syncSubjectToGate(gate, {
+    id: staff.id,
+    employeeNo,
+    name: staff.name,
+    begin: staff.joinedDate,
+    want: staffValidity(staff, opts.now ?? new Date()),
+    loadImage: () => loadStaffImage(staff.id),
+  }, opts)
+}
+
+/** مزامنة موظف واحد على كل البوابات المفعّلة — بعد الإضافة/التعديل/تغيير الصورة. */
+export async function syncStaff(
+  staffId: string,
+  opts: Pick<SyncOptions, 'forceFace' | 'faceImage'> = {}
+): Promise<MemberSyncResult[]> {
+  if (!(await anyGatesEnabled())) return []
+  const [gates, staff] = await Promise.all([
+    prisma.gate.findMany({ where: { isEnabled: true } }),
+    prisma.staff.findUnique({ where: { id: staffId }, select: STAFF_FIELDS }),
+  ])
+  if (!staff || gates.length === 0) return []
+  const out: MemberSyncResult[] = []
+  for (const gate of gates) {
+    const r = await syncStaffToGate(gate as GateRow, staff as StaffForSync, opts)
+    out.push({ ...r, gateId: gate.id, gateName: gate.name })
+  }
+  return out
+}
+
+export function syncStaffInBackground(
+  staffId: string,
+  opts: Pick<SyncOptions, 'forceFace' | 'faceImage'> = {}
+): void {
+  syncStaff(staffId, opts).catch(err => {
+    console.error('[gates] فشلت مزامنة الموظف', staffId, err?.message ?? err)
+  })
+}
+
+/** حذف الموظف من البوابات (لما الموظف يتمسح من السيستم). */
+export const removeStaffFromGates = (staffId: string) => removeMemberFromGates(staffId)
 
 //  الميزة دي مقفولة عند أغلب الجيمات. من غير الكاش ده هنعمل استعلام على
 //  جدول Gate مع كل تعديل على أي عضو — على الفاضي.
@@ -425,6 +555,7 @@ async function reconcileAllInner(
     where: { memberNumber: { not: null } },
     select: MEMBER_FIELDS,
   })) as MemberForSync[]
+  const staffList = (await prisma.staff.findMany({ select: STAFF_FIELDS })) as StaffForSync[]
 
   //  المستحقين الأول
   const ordered = [...members].sort((a, b) => {
@@ -434,8 +565,15 @@ async function reconcileAllInner(
     return (b.expiryDate?.getTime() ?? 0) - (a.expiryDate?.getTime() ?? 0)
   })
 
+  //  الموظفين الأول (عددهم قليل والباب لازم يفتح لهم)، وبعدين الأعضاء
+  type Task = { no: string; run: (g: GateRow) => Promise<SyncOutcome> }
+  const tasks: Task[] = [
+    ...staffList.map(st => ({ no: staffEmployeeNo(st.staffCode) ?? st.staffCode, run: (g: GateRow) => syncStaffToGate(g, st, opts) })),
+    ...ordered.map(m => ({ no: m.memberNumber ?? '', run: (g: GateRow) => syncMemberToGate(g, m, opts) })),
+  ]
+
   const reports: ReconcileReport[] = []
-  p.total = ordered.length * gates.length
+  p.total = tasks.length * gates.length
 
   for (const gate of gates) {
     const r: ReconcileReport = {
@@ -447,11 +585,11 @@ async function reconcileAllInner(
     p.gateName = gate.name
 
     let streak = 0
-    for (let i = 0; i < ordered.length; i++) {
-      const m = ordered[i]
+    for (let i = 0; i < tasks.length; i++) {
+      const m = { memberNumber: tasks[i].no }
       let out: SyncOutcome
       try {
-        out = await syncMemberToGate(gate as GateRow, m, opts)
+        out = await tasks[i].run(gate as GateRow)
       } catch (e) {
         out = { action: 'failed', reason: e instanceof Error ? e.message : String(e) }
       }
@@ -471,7 +609,7 @@ async function reconcileAllInner(
       //  الجهاز وقع / مش راد: مانستناش timeout لكل عضو من الـ ١٥٠٠
       streak = out.action === 'failed' ? streak + 1 : 0
       if (streak >= MAX_CONSECUTIVE_FAILURES) {
-        const left = ordered.length - i - 1
+        const left = tasks.length - i - 1
         p.done += left
         r.errors.unshift(`وقفنا المزامنة على «${gate.name}» بعد ${streak} محاولات فاشلة ورا بعض — اتأكد إن الجهاز شغّال ومتوصّل، وجرّب تاني (اتبقى ${left} عضو)`)
         break

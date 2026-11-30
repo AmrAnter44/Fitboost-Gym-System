@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useToast } from '../contexts/ToastContext'
 import { usePermissions } from '../hooks/usePermissions'
+import { ownSalesId } from '../lib/ownSales'
 import StaffSelector from './StaffSelector'
 
 interface InvitationModalProps {
@@ -103,9 +104,11 @@ const serviceIconFor: Record<string, JSX.Element> = {
 export function InvitationModal({ isOpen, memberName, memberId, memberSalesStaffId, onClose, onSuccess }: InvitationModalProps) {
   const { direction, t, tr } = useLanguage()
   const toast = useToast()
-  const { user } = usePermissions()
+  const { user, hasPermission } = usePermissions()
   const canOverrideInvitationSales = user?.role === 'OWNER' || user?.role === 'ADMIN'
   const isLocked = !!memberSalesStaffId && !canOverrideInvitationSales
+  //  السيلز العادي: دعوة عضو من غير سيلز بتتسجل باسمه بس
+  const ownSales = memberSalesStaffId ? null : ownSalesId(user, hasPermission('canManageSales'))
   const [guestName, setGuestName] = useState('')
   const [guestPhone, setGuestPhone] = useState('')
   const [guestNationalId, setGuestNationalId] = useState('') // 🪪 الشخص الواحد ليه 3 دعوات بس
@@ -307,16 +310,18 @@ export function InvitationModal({ isOpen, memberName, memberId, memberSalesStaff
                 </div>
               )}
               <select
-                value={isLocked ? (memberSalesStaffId || '') : salesStaffId}
+                data-invitation-sales
+                value={isLocked ? (memberSalesStaffId || '') : (ownSales || salesStaffId)}
                 onChange={(e) => setSalesStaffId(e.target.value)}
-                disabled={submitting || isLocked}
+                disabled={submitting || isLocked || !!ownSales}
                 className={`w-full px-3 py-2 rounded-lg border text-sm focus:outline-none transition-colors duration-200 ${
-                  isLocked
+                  isLocked || ownSales
                     ? 'border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900/40 text-gray-500 dark:text-gray-400 cursor-not-allowed'
                     : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent'
                 }`}
               >
                 <option value="">{tr('— بدون تعيين (تلقائي) —', '— Unassigned (auto) —')}</option>
+                {ownSales && !salesStaffList.some(s => s.id === ownSales) && <option value={ownSales}>{user?.name}</option>}
                 {salesStaffList.map(s => (
                   <option key={s.id} value={s.id}>
                     {s.name} ({s.leadsCount} {tr('ليد', 'leads')})

@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { requirePermission } from '../../../../lib/auth'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { REP_CHANGE_ERROR } from '../../../../lib/ownSales'
+import { movedMembersRows } from '../../../../lib/movedMembers'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +20,10 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(request: Request) {
   try {
-    await requirePermission(request, 'canEditMembers')
+    const user = await requirePermission(request, 'canEditMembers')
+    if (await getOwnSalesId(user)) {
+      return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+    }
 
     const { fromStaffId, toStaffId, types } = await request.json()
 
@@ -45,12 +51,20 @@ export async function POST(request: Request) {
     let transferredInvitations = 0
 
     // ── نقل الأعضاء ──
+    //  📊 الـ ids بنجيبها الأول عشان نرجّع بيانات اللي اتنقلوا في العملية دي بس (للإكسيل)
+    let movedIds: string[] = []
     if (types.includes('members')) {
-      const result = await prisma.member.updateMany({
+      movedIds = (await prisma.member.findMany({
         where: { salesStaffId: fromStaffId },
-        data: { salesStaffId: newOwner }
-      })
-      transferredMembers = result.count
+        select: { id: true }
+      })).map(m => m.id)
+      if (movedIds.length > 0) {
+        const result = await prisma.member.updateMany({
+          where: { id: { in: movedIds }, salesStaffId: fromStaffId },
+          data: { salesStaffId: newOwner }
+        })
+        transferredMembers = result.count
+      }
     }
 
     // ── نقل المتابعات العامة (الزوار اللي مش source = invitation/member-invitation) ──
@@ -123,6 +137,7 @@ export async function POST(request: Request) {
       transferredFollowUps,
       transferredDayUse,
       transferredInvitations,
+      movedMembers: await movedMembersRows(movedIds),
       // backward compat
       transferred: transferredMembers + transferredFollowUps + transferredDayUse + transferredInvitations
     })

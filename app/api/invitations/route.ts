@@ -3,6 +3,7 @@ import { guard } from '../../../lib/routeGuard'
 import { prisma } from '../../../lib/prisma'
 import { addPoints } from '../../../lib/points'
 import { verifyAuth } from '../../../lib/auth'
+import { getOwnSalesId } from '../../../lib/salesRep'
 import { createAuditLog, getIpAddress, getUserAgent } from '../../../lib/auditLog'
 
 // 🪪 الشخص الواحد (بالرقم القومي) ليه 3 دعوات بس — على كل الأعضاء
@@ -74,7 +75,9 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
-    const { memberId, guestName, guestPhone, notes, salesStaffId } = body
+    const { memberId, guestName, guestPhone, notes } = body
+    //  🧑‍💼 السيلز العادي بيضيف لنفسه بس (ولو العضو مع سيلز، الدعوة بتروح لسيلز العضو — تحت)
+    const salesStaffId: string | null = (await getOwnSalesId(user)) || body.salesStaffId || null
     const guestNationalId = normalizeNationalId(body.guestNationalId)
 
     // التحقق من البيانات المطلوبة

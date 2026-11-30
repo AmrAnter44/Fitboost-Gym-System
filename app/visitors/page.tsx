@@ -12,7 +12,9 @@ import { fetchVisitors, fetchFollowUps } from '../../lib/api/visitors'
 import { fetchMembers } from '../../lib/api/members'
 import { useDebounce } from '../../hooks/useDebounce'
 import { usePermissions } from '../../hooks/usePermissions'
+import { ownSalesId } from '../../lib/ownSales'
 import { displayPhone } from '../../lib/maskPhone'
+import { formatDateYMD } from '../../lib/dateFormatter'
 import { useServiceSettings } from '../../contexts/ServiceSettingsContext'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
@@ -31,6 +33,7 @@ interface Visitor {
   interestedIn?: string
   status: string
   createdAt: string
+  assignedName?: string //  السيلز المسؤول عن آخر متابعة
 }
 
 interface Stats {
@@ -53,7 +56,8 @@ export default function VisitorsPage() {
   const router = useRouter()
   const { t, tr, direction } = useLanguage()
   const toast = useToast()
-  const { user, permissions } = usePermissions()
+  const { user, permissions, hasPermission } = usePermissions()
+  const ownSales = ownSalesId(user, hasPermission('canManageSales')) // السيلز العادي يضيف لنفسه بس
   //  قيد إخفاء أرقام المتابعات بيسري على الزوار كمان (التاب ده جوّه صفحة المتابعات)
   const hideNumbers = permissions?.hideFollowUpNumbers === true
   const { settings } = useServiceSettings()
@@ -84,6 +88,7 @@ export default function VisitorsPage() {
   // Fetch members for filtering
   const {
     data: membersData = [],
+    isLoading: membersLoading,
   } = useQuery({
     queryKey: ['members'],
     queryFn: fetchMembers,
@@ -318,7 +323,7 @@ export default function VisitorsPage() {
       const response = await fetch('/api/visitors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(ownSales ? { ...formData, salesStaffId: ownSales } : formData),
       })
 
       const data = await response.json()
@@ -350,6 +355,80 @@ export default function VisitorsPage() {
       toast.error(t('visitors.messages.error'))
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  // 📊 تصدير Excel للزوار (أونر وأدمن) — كل الزوار اللي في القايمة، بكل الصفحات مش المعروضة بس
+  const canExportExcel = user?.role === 'OWNER' || user?.role === 'ADMIN'
+  const [exportingExcel, setExportingExcel] = useState(false)
+  const exportVisitorsExcel = async () => {
+    if (exportingExcel || filteredVisitors.length === 0) return
+    setExportingExcel(true)
+    try {
+      const sources: Record<string, string> = {
+        'walk-in': t('visitors.sources.walkIn'),
+        'call-in': t('visitors.sources.callIn'),
+        phone: t('visitors.sources.callIn'),
+        suggestion: t('visitors.sources.suggestion'),
+        facebook: t('visitors.sources.facebook'),
+        instagram: t('visitors.sources.instagram'),
+        tiktok: t('visitors.sources.tiktok'),
+        chatgpt: t('visitors.sources.chatgpt'),
+        google_maps: tr('جوجل ماب', 'Google Maps'),
+        website: t('visitors.sources.website'),
+        friend_referral: t('visitors.sources.friendReferral'),
+        friend: t('visitors.sources.friend'),
+        'expired-member': tr('عضو منتهي', 'Expired member'),
+        'expiring-member': tr('اشتراكه قرب ينتهي', 'Expiring member'),
+        other: t('visitors.sources.other'),
+      }
+      const statuses: Record<string, string> = {
+        pending: t('visitors.status.pending'),
+        contacted: t('visitors.status.contacted'),
+        subscribed: t('visitors.status.subscribed'),
+        converted: t('visitors.status.subscribed'),
+        rejected: t('visitors.status.rejected'),
+        not_interested: tr('غير مهتم', 'Not interested'),
+      }
+
+      const { default: ExcelJS } = await import('exceljs')
+      const wb = new ExcelJS.Workbook()
+      const ws = wb.addWorksheet(tr('الزوار', 'Visitors'), { views: [{ rightToLeft: direction === 'rtl', state: 'frozen', ySplit: 1 }] })
+      ws.columns = [
+        { header: tr('الاسم', 'Name'), key: 'name', width: 28 },
+        { header: tr('الهاتف', 'Phone'), key: 'phone', width: 18 },
+        { header: tr('المصدر', 'Source'), key: 'source', width: 20 },
+        { header: tr('الحالة', 'Status'), key: 'status', width: 14 },
+        { header: tr('السيلز', 'Sales'), key: 'sales', width: 20 },
+        { header: tr('الاهتمام', 'Interest'), key: 'interest', width: 22 },
+        { header: tr('الملاحظات', 'Notes'), key: 'notes', width: 40 },
+        { header: tr('تاريخ الإضافة', 'Date added'), key: 'added', width: 16 },
+      ]
+      ws.getRow(1).font = { bold: true }
+      for (const v of filteredVisitors) {
+        ws.addRow({
+          name: v.name,
+          phone: displayPhone(v.phone, hideNumbers), //  نص عشان الصفر اللي في الأول مايضيعش
+          source: sources[v.source] || v.source,
+          status: statuses[v.status] || v.status,
+          sales: v.assignedName || '',
+          interest: v.interestedIn || '',
+          notes: v.notes || '',
+          added: formatDateYMD(v.createdAt),
+        })
+      }
+      const buffer = await wb.xlsx.writeBuffer()
+      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `visitors_${formatDateYMD(new Date())}.xlsx`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error('visitors excel export failed:', error)
+      toast.error(tr('فشل تصدير الإكسيل', 'Excel export failed'))
+    } finally {
+      setExportingExcel(false)
     }
   }
 
@@ -565,7 +644,23 @@ export default function VisitorsPage() {
             <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-gray-100">{t('visitors.title')}</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{t('visitors.subtitle')}</p>
           </div>
-          <div className="flex gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+            {canExportExcel && (
+            <button
+              type="button"
+              data-export-excel
+              onClick={exportVisitorsExcel}
+              //  لحد ما الأعضاء يتحمّلوا القايمة لسه فيها الزوار اللي بقوا أعضاء
+              disabled={exportingExcel || loading || membersLoading || filteredVisitors.length === 0}
+              title={tr('تصدير Excel', 'Export Excel')}
+              className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2.5 rounded-lg transition-colors duration-200 text-sm font-bold flex-shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <svg className="w-4 h-4" {...stroke} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+              </svg>
+              <span>Excel ({filteredVisitors.length})</span>
+            </button>
+            )}
             {user?.role === 'OWNER' && (
             <button
               onClick={exportVisitorsCSV}
@@ -762,23 +857,26 @@ export default function VisitorsPage() {
                 </select>
               </div>
 
-              {salesStaff.length > 0 && (
+              {(ownSales || salesStaff.length > 0) && (
                 <div className="sm:col-span-2">
                   <label className="flex items-center gap-1.5 text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">
                     <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                     {direction === 'rtl' ? 'موظف السيلز المسؤول' : 'Sales staff in charge'}
-                    {salesStaff.length > 0 && formData.salesStaffId && (
+                    {!ownSales && salesStaff.length > 0 && formData.salesStaffId && (
                       <span className="ms-2 text-xs text-green-600 dark:text-green-400 font-normal">
                         {salesStaff.find(s => s.id === formData.salesStaffId)?.count === Math.min(...salesStaff.map(s => s.count)) ? (direction === 'rtl' ? 'الأقل تحميلاً' : 'least loaded') : ''}
                       </span>
                     )}
                   </label>
                   <select
-                    value={formData.salesStaffId}
+                    data-visitor-sales
+                    value={ownSales || formData.salesStaffId}
+                    disabled={!!ownSales}
                     onChange={(e) => setFormData({ ...formData, salesStaffId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+                    className="disabled:opacity-70 disabled:cursor-not-allowed w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
                   >
                     <option value="">{direction === 'rtl' ? '— بدون موظف سيلز —' : '— No sales staff —'}</option>
+                    {ownSales && !salesStaff.some(s => s.id === ownSales) && <option value={ownSales}>{user?.name}</option>}
                     {salesStaff.map(s => {
                       const minCount = Math.min(...salesStaff.map(x => x.count))
                       return (

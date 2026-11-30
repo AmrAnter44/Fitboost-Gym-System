@@ -75,6 +75,7 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
     coachName: string
     totalPrice: number
     remainingAmount: number //  مبلغ متبقي على الميمبر في التجديد الجديد
+    remainingDueDate: string //  📅 ميعاد دفع الباقي (اختياري)
     sessionsLimitUntilPaid: string //  🔒 حد الحصص لحد دفع الباقي (فاضي = من غير حد)
     startDate: string
     expiryDate: string
@@ -87,6 +88,7 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
     coachName: session.coachName,
     totalPrice: 0,
     remainingAmount: 0,
+    remainingDueDate: '',
     sessionsLimitUntilPaid: '',
     startDate: getDefaultStartDate(),
     expiryDate: '',
@@ -523,6 +525,26 @@ export default function PTRenewalForm({ session, onSuccess, onClose }: PTRenewal
                   )}
                 </div>
                 {/*  🔒 حد الحصص لحد دفع الباقي — بيظهر بس لو فيه باقي */}
+                {formData.remainingAmount > 0 && (
+                  <div>
+                    <label htmlFor="pt-renew-due" className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                      {direction === 'rtl' ? 'ميعاد دفع الباقي' : 'Remaining due date'}
+                    </label>
+                    <input
+                      id="pt-renew-due"
+                      type="date"
+                      value={formData.remainingDueDate}
+                      onChange={(e) => setFormData({ ...formData, remainingDueDate: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-orange-300 dark:border-orange-600 bg-orange-50 dark:bg-orange-900/40 dark:text-white"
+                    />
+                    {(session.remainingAmount || 0) > 0 && !(session.sessionsRemaining > 0) && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        {direction === 'rtl' ? 'لو حددته، هيبقى للباقي القديم والجديد مع بعض' : 'If set, it applies to the old and new balance together'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {formData.remainingAmount > 0 && (
                   <div className="sm:col-start-2">
                     <label htmlFor="pt-renew-sessions-limit" className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">

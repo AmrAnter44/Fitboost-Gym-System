@@ -140,6 +140,7 @@ export async function POST(request: Request) {
             isFrozen: false,
             freezeUntil: null,
             remainingAmount: 0,
+            remainingDueDate: null,
             unpaidSessionsLockAt: null, //  🔒 مفيش باقي → مفيش قفل
           } as any
         })

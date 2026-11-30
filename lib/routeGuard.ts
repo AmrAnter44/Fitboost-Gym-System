@@ -33,6 +33,11 @@ export function hasAnyPermission(user: UserPayload | null | undefined, anyOf: Ar
   return anyOf.some((p) => (user.permissions as any)?.[p])
 }
 
+/** 💰 عمولات وتحصيل كل السيلز: الأونر/الأدمن/المشرف ومسؤول السيلز بس — مش الريسبشن (والسيلز بيشوف نفسه) */
+export function canSeeAllSalesCommissions(user: UserPayload | null | undefined) {
+  return user?.role === 'MANAGER' || hasAnyPermission(user, ['canManageSales'])
+}
+
 /** يشيل كود الـ QR (ربط الواتساب) لأي حد مش مدير واتساب */
 export function stripQr<T>(data: T, user: UserPayload): T {
   if (hasAnyPermission(user, ['canManageWhatsApp'])) return data

@@ -1,6 +1,8 @@
 // app/api/members/renew/route.ts - مع إضافة staffName والصلاحيات
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../../lib/ownSales'
 import { verifyAuth } from '../../../../lib/auth'
 import {
   type PaymentMethod,
@@ -73,6 +75,14 @@ export async function POST(request: Request) {
 
     if (!member) {
       return NextResponse.json({ error: 'العضو غير موجود' }, { status: 404 })
+    }
+
+    //  🧑‍💼 السيلز العادي مايغيّرش سيلز العضو وهو بيجدد
+    if (salesStaffId !== undefined) {
+      const ownId = await getOwnSalesId(user)
+      if (ownId && !repMayChangeSales(ownId, member.salesStaffId, salesStaffId || null)) {
+        return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+      }
     }
 
     // التحقق من الحظر

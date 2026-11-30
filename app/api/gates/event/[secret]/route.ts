@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma'
 import { matchesEventSecret } from '@/lib/gates/secrets'
 import { evaluateEligibility } from '@/lib/gates/eligibility'
 import { checkRateLimit, getClientIdentifier } from '@/lib/rateLimit'
+import { STAFF_EMPLOYEE_BASE } from '@/lib/gates/sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -111,6 +112,22 @@ export async function POST(request: Request, { params }: { params: { secret: str
         allowedCheckInStart: true, allowedCheckInEnd: true,
       },
     })
+
+    //  👔 موظف (كود من 9 أرقام = 100000000 + رقمه): الباب بيفتح له والحدث بيتسجّل —
+    //  من غير حضور أعضاء ولا حضور موظفين (حضور الموظفين بالباركود زي ما هو)
+    if (!member && /^\d{9}$/.test(employeeNo) && Number(employeeNo) > STAFF_EMPLOYEE_BASE) {
+      const n = Number(employeeNo) - STAFF_EMPLOYEE_BASE
+      const staff = await prisma.staff.findFirst({
+        where: { staffCode: { in: [`s${String(n).padStart(3, '0')}`, `S${String(n).padStart(3, '0')}`, `s${n}`, String(n)] } },
+        select: { id: true },
+      })
+      if (staff) {
+        await prisma.gateEvent.create({
+          data: { gateId, employeeNo, eventTime, allowed: deviceSaidAllowed ?? true, reason: 'staff', rawPayload: raw || null },
+        })
+        return NextResponse.json({ success: true, recorded: 'staff' })
+      }
+    }
 
     if (!member) {
       await prisma.gateEvent.create({

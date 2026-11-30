@@ -1,6 +1,8 @@
 // app/api/members/route.ts - مع فحص الصلاحيات
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
+import { getOwnSalesId } from '../../../lib/salesRep'
+import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../lib/ownSales'
 import { requirePermission, requireAnyPermission, verifyAuth } from '../../../lib/auth'
 import {
   type PaymentMethod,
@@ -531,15 +533,9 @@ export async function POST(request: Request) {
     }
 
     //  🧑‍💼 حساب سيلز عادي: العضو بيتسجل باسمه مهما اتبعت — إلا لو عليه متابعة مع زميل.
-    //  بنقرا من الداتابيز عشان التوكن ممكن يكون قديم بعد تغيير الصلاحيات أو ربط الموظف.
-    if (!isPrivileged && !followUpOwnsSale) {
-      const seller: any = await prisma.user.findUnique({
-        where: { id: user.userId },
-        select: { isSales: true, staffId: true, permissions: { select: { canManageSales: true } } } as any,
-      })
-      if (seller?.isSales && seller?.staffId && !seller?.permissions?.canManageSales) {
-        effectiveSalesStaffId = seller.staffId
-      }
+    if (!followUpOwnsSale) {
+      const ownId = await getOwnSalesId(user)
+      if (ownId) effectiveSalesStaffId = ownId
     }
 
     // إنشاء العضو
@@ -1057,6 +1053,10 @@ export async function PUT(request: Request) {
         select: { salesStaffId: true }
       })
       const oldSalesId = existingMember?.salesStaffId || null
+      const ownId = await getOwnSalesId(user)
+      if (ownId && !repMayChangeSales(ownId, oldSalesId, newSalesId)) {
+        return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+      }
       if (oldSalesId !== newSalesId) {
         const ids = [oldSalesId, newSalesId].filter((x): x is string => !!x)
         const staffNames = ids.length

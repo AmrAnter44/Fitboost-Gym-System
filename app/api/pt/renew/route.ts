@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { parseDueDate } from '../../../../lib/ptDueDate'
 import { verifyAuth } from '../../../../lib/auth'
 import {
   type PaymentMethod,
@@ -58,6 +59,9 @@ export async function POST(request: Request) {
     const parsedRemaining = Math.round(
       Math.max(0, Math.min(Number(remainingAmount) || 0, Number(totalPrice) || 0))
     )
+
+    //  📅 ميعاد دفع باقي التجديد (اختياري — من الـ body الخام)
+    const newDueDate = parsedRemaining > 0 ? parseDueDate(body.remainingDueDate) : null
 
     //  سعر الحصة بيتحسب من الحصص المشتراة الجديدة بس (قبل إضافة المرحّل)
     //  عشان السعر مايتخفّفش على حصص مدفوعة قبل كده ويقلّل قيمة العمولة
@@ -135,6 +139,7 @@ export async function POST(request: Request) {
             coachName: coachName || existingPT.coachName,
             subscriptionDays,
             remainingAmount: parsedRemaining, //  باقي الباقة الجديدة — يتطبّق وقت التفعيل
+            remainingDueDate: newDueDate ? newDueDate.toISOString() : null, //  📅 يتطبّق وقت التفعيل
             sessionsLimitUntilPaid: sessionsLimit, //  🔒 حد الحصص — يتطبّق وقت التفعيل
             createdAt: new Date().toISOString(),
           })
@@ -151,6 +156,8 @@ export async function POST(request: Request) {
               startDate: startDate ? new Date(startDate) : existingPT.startDate,
               expiryDate: expiryDate ? new Date(expiryDate) : existingPT.expiryDate,
               remainingAmount: Math.round(parsedRemaining + oldRemainingAmount),
+              //  📅 الميعاد الجديد للباقي كله — ولو متحددش، ميعاد الباقي القديم بيفضل
+              remainingDueDate: newDueDate ?? (oldRemainingAmount > 0 ? existingPT.remainingDueDate : null),
               //  🔒 حد الحصص لحد دفع الباقي
               unpaidSessionsLockAt: computeUnpaidLockAt(
                 newPackageSessions,

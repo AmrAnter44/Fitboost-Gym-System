@@ -16,6 +16,7 @@ interface GateEventRow {
   reason: string | null;
   reasonText: string | null;
   employeeNo: string | null;
+  staffName?: string | null;
   gateName: string | null;
   member: { id: string; name: string; memberNumber: string | null; phone: string | null } | null;
 }
@@ -172,6 +173,11 @@ export default function GateReport() {
                         {e.member.name}
                         <span className="text-gray-400 font-normal"> #{e.member.memberNumber}</span>
                       </a>
+                    ) : e.reason === 'staff' ? (
+                      <span className="font-semibold text-gray-700 dark:text-gray-200">
+                        👔 {e.staffName || e.employeeNo}
+                        <span className="text-gray-400 font-normal"> ({tr('موظف', 'Staff')})</span>
+                      </span>
                     ) : (
                       <span className="text-gray-500 dark:text-gray-400">
                         {e.employeeNo ? `${tr('رقم غير معروف:', 'Unknown number:')} ${e.employeeNo}` : '—'}

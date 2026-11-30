@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { coachNamesFor } from '../../../../lib/coachNames'
 import { requirePermission } from '../../../../lib/auth'
 import { createAuditLog, getIpAddress, getUserAgent } from '../../../../lib/auditLog'
 import { isPaymentLocked, paymentLockMessage } from '../../../../lib/sessionPaymentLimit'
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
       })
 
       if (coachStaff) {
-        whereClause.coachName = coachStaff.name
+        whereClause.coachName = { in: await coachNamesFor(coachStaff.name) }
       }
     }
 

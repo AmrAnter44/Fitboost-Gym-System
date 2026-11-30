@@ -1,9 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useToast } from '../contexts/ToastContext'
 import SalesDistributionPanel from './SalesDistributionPanel'
+import AssignSelectedMembers from './AssignSelectedMembers'
+import { formatDateYMD } from '../lib/dateFormatter'
+import { leadSourceLabel, leadTypeLabel } from '../lib/leadLabels'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -58,6 +62,23 @@ const iconBriefcase = (
   </svg>
 )
 
+interface MovedMember {
+  memberNumber: string | null
+  name: string
+  phone: string | null
+  expiryDate: string | null
+  salesName: string | null
+}
+
+interface MovedLead {
+  name: string
+  phone: string
+  type: string
+  source: string
+  addedAt: string
+  salesName: string
+}
+
 interface SalesStaff {
   staffId: string
   name: string
@@ -91,8 +112,70 @@ export default function SalesMgmtPanel() {
   const [transferring, setTransferring] = useState(false)
   const [confirmTransfer, setConfirmTransfer] = useState(false)
 
-  const fetchStaff = async () => {
-    setLoading(true)
+  //  📊 آخر أعضاء أو ليدز اتنقلوا — زرار «نزّل اللي اتنقلوا Excel» (آخر عملية بس)
+  const [lastMoved, setLastMovedMembers] = useState<MovedMember[]>([])
+  const [lastMovedLeads, setLastMovedLeads] = useState<MovedLead[]>([])
+  const setLastMoved = (rows: MovedMember[]) => { setLastMovedMembers(rows); setLastMovedLeads([]) }
+  const movedCount = lastMoved.length || lastMovedLeads.length
+  const queryClient = useQueryClient()
+
+  //  الشريط فوق الصفحة والإرسال تحت — ننزّل الصفحة له عشان زرار الإكسيل يبان
+  const movedBannerRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (movedCount > 0 && !loading) movedBannerRef.current?.scrollIntoView({ block: 'center' })
+  }, [lastMoved, lastMovedLeads, movedCount, loading])
+
+  const exportMovedToExcel = async () => {
+    if (movedCount === 0) return
+    const { default: ExcelJS } = await import('exceljs')
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet(ar ? 'اللي اتنقلوا' : 'Moved', { views: [{ rightToLeft: ar }] })
+    ws.columns = lastMovedLeads.length > 0 ? [
+      { header: ar ? 'الاسم' : 'Name', key: 'name', width: 30 },
+      { header: ar ? 'رقم الهاتف' : 'Phone', key: 'phone', width: 18 },
+      { header: ar ? 'النوع' : 'Type', key: 'type', width: 14 },
+      { header: ar ? 'المصدر' : 'Source', key: 'source', width: 20 },
+      { header: ar ? 'تاريخ الإضافة' : 'Date added', key: 'added', width: 16 },
+      { header: ar ? 'السيلز' : 'Sales', key: 'sales', width: 22 },
+    ] : [
+      { header: ar ? 'الاسم' : 'Name', key: 'name', width: 30 },
+      { header: ar ? 'رقم العضوية' : 'Member #', key: 'number', width: 14 },
+      { header: ar ? 'رقم الهاتف' : 'Phone', key: 'phone', width: 18 },
+      { header: ar ? 'تاريخ الانتهاء' : 'Expiry date', key: 'expiry', width: 16 },
+      { header: ar ? 'السيلز' : 'Sales', key: 'sales', width: 22 },
+    ]
+    ws.getRow(1).font = { bold: true }
+    for (const l of lastMovedLeads) {
+      ws.addRow({
+        name: l.name,
+        phone: l.phone || '',
+        type: leadTypeLabel(l.type, ar),
+        source: leadSourceLabel(l.source, ar),
+        added: formatDateYMD(l.addedAt),
+        sales: l.salesName,
+      })
+    }
+    for (const m of lastMoved) {
+      ws.addRow({
+        name: m.name,
+        number: m.memberNumber ?? '',
+        phone: m.phone || '',
+        expiry: m.expiryDate ? formatDateYMD(m.expiryDate) : '',
+        sales: m.salesName || (ar ? 'بدون سيلز' : 'No sales'),
+      })
+    }
+    const buffer = await wb.xlsx.writeBuffer()
+    const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `moved_${lastMovedLeads.length > 0 ? 'leads' : 'members'}_${formatDateYMD(new Date())}.xlsx`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  //  silent = من غير شاشة تحميل (شاشة التحميل بتشيل القسم فالتحديد اللي فيه يضيع)
+  const fetchStaff = async (silent = false) => {
+    if (!silent) setLoading(true)
     try {
       const res = await fetch('/api/followups/sales')
       if (!res.ok) throw new Error()
@@ -131,6 +214,7 @@ export default function SalesMgmtPanel() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
+      setLastMoved(Array.isArray(data.movedMembers) ? data.movedMembers : [])
 
       const parts: string[] = []
       if (data.transferredMembers) parts.push(`${data.transferredMembers} ${ar ? 'عضو' : 'members'}`)
@@ -170,6 +254,7 @@ export default function SalesMgmtPanel() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
+      setLastMoved(Array.isArray(data.movedMembers) ? data.movedMembers : [])
       const parts = []
       if (data.assignedMembers) parts.push(`${data.assignedMembers} ${ar ? 'عضو' : 'members'}`)
       if (data.assignedFollowUps) parts.push(`${data.assignedFollowUps} ${ar ? 'متابعة' : 'follow-ups'}`)
@@ -214,6 +299,32 @@ export default function SalesMgmtPanel() {
 
   return (
     <div className="space-y-8">
+
+      {/* 📊 بعد النقل/التوزيع: إكسيل باللي اتنقلوا في العملية دي بس */}
+      {movedCount > 0 && (
+        <div ref={movedBannerRef} data-moved-export className="flex flex-wrap items-center justify-between gap-3 bg-green-50 dark:bg-green-900/20 ring-1 ring-green-200 dark:ring-green-800 rounded-xl p-4">
+          <p className="text-sm font-bold text-green-800 dark:text-green-300">
+            {ar ? `اتنقل ${movedCount} ${lastMovedLeads.length > 0 ? 'ليد' : 'عضو'}` : `${movedCount} ${lastMovedLeads.length > 0 ? 'leads' : 'members'} moved`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={exportMovedToExcel}
+              className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-bold transition-colors"
+            >
+              {ar ? '📊 نزّل اللي اتنقلوا Excel' : '📊 Download moved list (Excel)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastMoved([])}
+              className="px-3 py-2 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+              aria-label={ar ? 'إخفاء' : 'Dismiss'}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── قسم توزيع الغير مُسنَّدين (حسب نوع الداتا + توزيع بالتساوي أو لموظف محدد) ── */}
       <div>
@@ -359,6 +470,30 @@ export default function SalesMgmtPanel() {
             <p className="text-sm">{ar ? 'كل الأعضاء والمتابعات والزوار مُسنَّدين' : 'All members, follow-ups & visitors are assigned'}</p>
           </div>
         )}
+      </div>
+
+      {/* ── اختيار أعضاء أو ليدز بعينهم من غير سيلز وإرسالهم لسيلز ── */}
+      <div>
+        <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+          <span className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 flex items-center justify-center">
+            {iconCheck}
+          </span>
+          <span>{ar ? 'اختار أعضاء أو ليدز وابعتهم لسيلز' : 'Pick members or leads and send them to sales'}</span>
+        </h2>
+        <AssignSelectedMembers
+          staff={staff}
+          onAssigned={(kind, moved) => {
+            if (kind === 'leads') { setLastMovedMembers([]); setLastMovedLeads(moved) }
+            else setLastMoved(moved)
+            fetchStaff(true)
+            //  قايمة المتابعات (نفس الصفحة) تبيّن السيلز الجديد على طول
+            for (const key of ['followups', 'visitors', 'visitors-followups', 'dayuse', 'dayuse-followups', 'invitations', 'invitations-followups', 'members', 'members-followups']) {
+              queryClient.invalidateQueries({ queryKey: [key] })
+            }
+            // إعادة احتساب التارجت/المحصّل في CollectionDashboard
+            window.dispatchEvent(new Event('sales-data-changed'))
+          }}
+        />
       </div>
 
       {/* ── قسم توزيع الليدز الكاستوم (مصدر + فترة + نسب) ── */}

@@ -3,6 +3,7 @@
 //  بنستخدم raw SQL لعمود pendingRenewalData لأن الـ Prisma client ممكن يكون قديم عنه.
 
 import { computeUnpaidLockAt } from './sessionPaymentLimit'
+import { earliestDueDate, parseDueDate } from './ptDueDate'
 
 export interface PendingRenewal {
   sessions: number
@@ -12,6 +13,7 @@ export interface PendingRenewal {
   coachName?: string | null
   subscriptionDays?: number | null
   remainingAmount?: number | null //  باقي الباقة الجديدة — يتطبّق وقت التفعيل
+  remainingDueDate?: string | null //  📅 ميعاد دفع باقي الباقة الجديدة — يتطبّق وقت التفعيل
   sessionsLimitUntilPaid?: number | null //  🔒 حد الحصص لحد دفع الباقي — يتطبّق وقت التفعيل
   createdAt?: string
 }
@@ -68,6 +70,13 @@ export async function activatePendingPTIfNeeded(db: any, ptNumber: number, opts:
     const pendingRemaining = Number(p.remainingAmount) || 0
     const newRemainingAmount = Math.round(currentRemaining + pendingRemaining)
 
+    //  📅 لو على الاتنين باقي، بناخد أقرب ميعاد عشان التأخير القديم مايستخباش
+    const current = await db.pT.findUnique({ where: { ptNumber }, select: { remainingDueDate: true } })
+    const newDueDate = earliestDueDate(
+      currentRemaining > 0 ? current?.remainingDueDate ?? null : null,
+      pendingRemaining > 0 ? parseDueDate(p.remainingDueDate) : null
+    )
+
     //  تفعيل الباقة المعلّقة على الحقول القياسية (الـ client بيعرفها)
     await db.pT.update({
       where: { ptNumber },
@@ -76,6 +85,7 @@ export async function activatePendingPTIfNeeded(db: any, ptNumber: number, opts:
         sessionsRemaining: Number(p.sessions),
         pricePerSession: Number(p.pricePerSession) || 0,
         remainingAmount: newRemainingAmount,
+        remainingDueDate: newDueDate,
         //  🔒 حد الحصص لحد دفع الباقي (null لو مفيش حد)
         unpaidSessionsLockAt: computeUnpaidLockAt(Number(p.sessions), p.sessionsLimitUntilPaid, newRemainingAmount),
         ...(p.coachName ? { coachName: p.coachName } : {}),

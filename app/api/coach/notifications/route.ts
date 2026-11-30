@@ -7,6 +7,7 @@
 
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { coachNamesFor } from '../../../../lib/coachNames'
 import { verifyAuth } from '../../../../lib/auth'
 import { RECEIPT_TYPES } from '../../../../lib/receiptTypes'
 
@@ -73,6 +74,7 @@ export async function GET(request: Request) {
       : await prisma.staff.findFirst({ where: { user: { id: user.userId } } })
 
     const coachName = coachStaff?.name ?? null
+    const coachNames = await coachNamesFor(coachName)
     const coachUserId = user.userId
 
     const now = new Date()
@@ -81,7 +83,7 @@ export async function GET(request: Request) {
 
     // فلترة scope لكل نوع subscription (مع fallback على الاسم للداتا القديمة)
     const ptScope = coachName
-      ? { OR: [{ coachUserId }, { coachName }] }
+      ? { OR: [{ coachUserId }, { coachName: { in: coachNames } }] }
       : { coachUserId }
     const nutritionScope = coachName
       ? { OR: [{ coachUserId }, { nutritionistName: coachName }] }
@@ -93,7 +95,7 @@ export async function GET(request: Request) {
       ? { OR: [{ instructorUserId: coachUserId }, { instructorName: coachName }] }
       : { instructorUserId: coachUserId }
     const moreScope = coachName
-      ? { OR: [{ coachUserId }, { coachName }] }
+      ? { OR: [{ coachUserId }, { coachName: { in: coachNames } }] }
       : { coachUserId }
 
     // ============================================================
@@ -128,7 +130,7 @@ export async function GET(request: Request) {
       const daysAgo = Math.floor((now.getTime() - new Date(r.createdAt).getTime()) / DAY_MS)
 
       if (r.type === RECEIPT_TYPES.PT_RENEWAL && r.pt) {
-        const isMine = r.pt.coachUserId === coachUserId || (coachName && r.pt.coachName === coachName)
+        const isMine = r.pt.coachUserId === coachUserId || coachNames.includes(r.pt.coachName)
         if (isMine) {
           renewals.push({
             type: 'PT',
@@ -176,7 +178,7 @@ export async function GET(request: Request) {
           })
         }
       } else if (r.type === RECEIPT_TYPES.MORE_RENEWAL && r.more) {
-        const isMine = r.more.coachUserId === coachUserId || (coachName && r.more.coachName === coachName)
+        const isMine = r.more.coachUserId === coachUserId || coachNames.includes(r.more.coachName)
         if (isMine) {
           renewals.push({
             type: 'More',

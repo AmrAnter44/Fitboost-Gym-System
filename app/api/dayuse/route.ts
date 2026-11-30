@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {prisma} from "../../../lib/prisma";
 import { verifyAuth, requirePermission } from "../../../lib/auth";
+import { getOwnSalesId } from '../../../lib/salesRep'
 import {
   type PaymentMethod,
   validatePaymentDistribution,
@@ -72,7 +73,9 @@ export async function POST(request: Request) {
     const user = await requirePermission(request, 'canCreateDayUse')
 
     const body = await request.json();
-    const { name, phone, serviceType, price, staffName, paymentMethod, salesStaffId, memberId } = body;
+    const { name, phone, serviceType, price, staffName, paymentMethod, memberId } = body;
+    //  🧑‍💼 السيلز العادي بيضيف لنفسه بس — للعملية وللمتابعة بتاعتها
+    const salesStaffId: string | null = (await getOwnSalesId(user)) || body.salesStaffId || null
 
     // ✅ التحقق من الحقول المطلوبة
     if (!name || name.trim() === '') {
@@ -140,9 +143,6 @@ export async function POST(request: Request) {
       // ✅ الحصول على رقم الإيصال التالي (يضمن عدم التكرار)
       const receiptNumber = await getNextReceiptNumber(tx);
 
-      // ✅ تحديد salesStaffId: لو اليوزر سيلز استخدم staffId بتاعه، وإلا استخدم القيمة من الـ body
-      const effectiveSalesStaffId = (user.isSales && user.staffId) ? user.staffId : (salesStaffId || null)
-
       // إنشاء الإدخال
       const entry = await tx.dayUseInBody.create({
         data: {
@@ -151,7 +151,7 @@ export async function POST(request: Request) {
           serviceType,
           price,
           staffName,
-          salesStaffId: effectiveSalesStaffId,
+          salesStaffId,
           memberId: memberId || null, // 🔗 ربط بالعضو لو متبعّت
         },
       });

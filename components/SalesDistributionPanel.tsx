@@ -4,6 +4,7 @@
 //  بتُستخدم في تاب «إدارة السيلز» جوّه المتابعات، وفي صفحة /sales-management (نفس الكود، بدون تكرار).
 import { useState, useEffect, useCallback } from 'react'
 import { usePermissions } from '../hooks/usePermissions'
+import { ownSalesId } from '../lib/ownSales'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useToast } from '../contexts/ToastContext'
 
@@ -42,7 +43,7 @@ export default function SalesDistributionPanel({ showHeader = true }: { showHead
   const toast = useToast()
   const ar = locale === 'ar'
 
-  const canAccess = isAdmin || user?.role === 'MANAGER' || permissions?.canManageSales === true || permissions?.canEditMembers === true
+  const canAccess = isAdmin || user?.role === 'MANAGER' || permissions?.canManageSales === true || (permissions?.canEditMembers === true && !ownSalesId(user, false))
 
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')

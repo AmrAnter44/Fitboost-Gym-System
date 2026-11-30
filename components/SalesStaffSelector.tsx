@@ -21,6 +21,8 @@ interface SalesStaffSelectorProps {
   //  valueName: اسم الموظف المقفول عليه — لو وظيفته مكتوبة بشكل مش في القايمة (زي «سيلز» بالعربي)
   locked?: { reason: string; valueName?: string }
   autoSelectLeastLoaded?: boolean
+  //  السيلز العادي: يختار نفسه بس
+  onlyStaff?: { id: string; name: string } | null
 }
 
 function BriefcaseIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -41,7 +43,7 @@ function LockIcon({ className = 'w-4 h-4' }: { className?: string }) {
   )
 }
 
-export default function SalesStaffSelector({ value, onChange, requireConfirmIfChanging = false, locked, autoSelectLeastLoaded = false }: SalesStaffSelectorProps) {
+export default function SalesStaffSelector({ value, onChange, requireConfirmIfChanging = false, locked, autoSelectLeastLoaded = false, onlyStaff = null }: SalesStaffSelectorProps) {
   const { locale } = useLanguage()
   const [staff, setStaff] = useState<StaffOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -137,7 +139,8 @@ export default function SalesStaffSelector({ value, onChange, requireConfirmIfCh
           >
             <option value="">{locale === 'ar' ? '— بدون موظف سيلز —' : '— No Sales Staff —'}</option>
             {lockedOutsideList && <option value={value!}>{locked!.valueName}</option>}
-            {staff.map(s => (
+            {onlyStaff && !locked && !staff.some(s => s.id === onlyStaff.id) && <option value={onlyStaff.id}>{onlyStaff.name}</option>}
+            {staff.filter(s => !onlyStaff || s.id === onlyStaff.id || s.id === value).map(s => (
               <option key={s.id} value={s.id}>
                 {s.name} — #{s.staffCode}{s.position ? ` (${s.position})` : ''}
                 {typeof s.memberCount === 'number' ? ` — ${s.memberCount} ${locale === 'ar' ? 'عضو' : 'members'}` : ''}

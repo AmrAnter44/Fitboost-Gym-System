@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/auth'
 import { denyReasonText, type DenyReason } from '@/lib/gates/eligibility'
+import { staffEmployeeNo } from '@/lib/gates/sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -68,6 +69,16 @@ export async function GET(request: Request) {
       : []
     const byId = new Map(members.map(m => [m.id, m]))
 
+    //  👔 دخول الموظفين: الاسم من كود الموظف (مالهمش memberId)
+    const staffByNo = new Map<string, string>()
+    if (rows.some(r => r.reason === 'staff')) {
+      const staff = await prisma.staff.findMany({ select: { staffCode: true, name: true } })
+      for (const st of staff) {
+        const no = staffEmployeeNo(st.staffCode)
+        if (no) staffByNo.set(no, st.name)
+      }
+    }
+
     const gates = await prisma.gate.findMany({ select: { id: true, name: true } })
     const gateName = new Map(gates.map(g => [g.id, g.name]))
 
@@ -102,6 +113,7 @@ export async function GET(request: Request) {
           employeeNo: r.employeeNo,
           gateName: r.gateId ? gateName.get(r.gateId) ?? null : null,
           member: m ? { id: m.id, name: m.name, memberNumber: m.memberNumber, phone: m.phone } : null,
+          staffName: r.reason === 'staff' && r.employeeNo ? staffByNo.get(r.employeeNo) ?? null : null,
         }
       }),
     })

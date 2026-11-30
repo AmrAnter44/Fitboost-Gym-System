@@ -175,6 +175,35 @@ export function getPaymentMethodLabel(method: string, locale: string = 'ar'): st
 }
 
 /**
+ * اسم طريقة دفع الإيصال للعرض — بيفهم الصيغتين: النص البسيط ("cash") والـ JSON ({"methods":[...]})
+ * طريقة واحدة → "كاش" — أكتر من طريقة → "كاش 500 + فيزا 300"
+ */
+export function formatReceiptPaymentMethod(
+  paymentMethod: string | null | undefined,
+  amount: number,
+  locale: string = 'ar'
+): string {
+  const names: Record<string, [string, string]> = {
+    cash: ['كاش', 'Cash'],
+    visa: ['فيزا', 'Visa'],
+    instapay: ['إنستاباي', 'InstaPay'],
+    wallet: ['محفظة', 'Wallet'],
+    points: ['نقاط', 'Points'],
+  }
+  const nameOf = (m: string) => names[m]?.[locale === 'ar' ? 0 : 1] ?? m
+
+  const all = normalizePaymentMethod(paymentMethod || 'cash', amount).methods
+  //  طريقة بمبلغ صفر مااتدفعش بيها حاجة — إلا لو الإيصال كله بصفر
+  const used = all.filter(m => Number(m.amount) > 0)
+  const methods = used.length > 0 ? used : all.slice(0, 1)
+  if (methods.length === 0) return '—'
+  if (methods.length === 1) return nameOf(methods[0].method)
+  return methods
+    .map(m => `${nameOf(m.method)} ${Number(m.amount).toLocaleString('en-US')}`)
+    .join(' + ')
+}
+
+/**
  * حساب عدد النقاط المطلوبة للدفع بمبلغ معين
  * @param amount - المبلغ المراد دفعه بالنقاط
  * @param pointsValueInEGP - قيمة النقطة الواحدة بالجنيه المصري

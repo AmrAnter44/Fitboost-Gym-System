@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
+import { cleanCoachName, renameCoachEverywhere, type RenamedRows } from '../../../lib/coachNames'
 import { requirePermission, requireAnyPermission, isPtCommissionManagerScope } from '../../../lib/auth'
+import { canSeeAllSalesCommissions } from '../../../lib/routeGuard'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../lib/auditLog'
 
 // GET - جلب كل الموظفين
@@ -131,7 +133,9 @@ export async function GET(request: Request) {
     // إخفاء المرتبات لغير الأدمن والأونر
     if (user.role !== 'OWNER' && user.role !== 'ADMIN') {
       const staffWithoutSalary = staff.map(({ salary, ...rest }: any) => rest)
-      return NextResponse.json(staffWithoutSalary)
+      return NextResponse.json(
+        canSeeAllSalesCommissions(user) ? staffWithoutSalary : staffWithoutSalary.map(withoutSalesCommission)
+      )
     }
     return NextResponse.json(staff)
   } catch (error: any) {
@@ -155,6 +159,34 @@ export async function GET(request: Request) {
   }
 }
 
+//  💰 حقول تارجت وعمولة السيلز — للإدارة ومسؤول السيلز بس
+const SALES_COMMISSION_FIELDS = ['salesTarget', 'salesCommissionType', 'salesCommissionRate', 'salesCommissionTiers', 'salesCommissionFromTotal'] as const
+function withoutSalesCommission<T extends Record<string, any>>(staff: T): T {
+  const copy: any = { ...staff }
+  for (const field of SALES_COMMISSION_FIELDS) delete copy[field]
+  return copy
+}
+
+//  📷 صورة الموظف — raw SQL (drift-safe زي حقول العمولة) + مزامنة البوابات.
+//  undefined = الصورة ماتلمستش؛ '' أو null = اتشالت.
+function pickStaffImage(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined
+  if (v === null || v === '') return null
+  return typeof v === 'string' ? v : undefined
+}
+async function saveStaffImage(staffId: string, image: string | null | undefined) {
+  if (image === undefined) return
+  await prisma.$executeRawUnsafe('UPDATE Staff SET profileImage = ? WHERE id = ?', image, staffId)
+}
+async function gateSyncStaff(staffId: string, image?: string | null) {
+  try {
+    const { syncStaffInBackground } = await import('../../../lib/gates/sync')
+    syncStaffInBackground(staffId, image !== undefined ? { forceFace: true, faceImage: image } : {})
+  } catch (e: any) {
+    console.error('[gates] staff sync enqueue failed:', e?.message || e)
+  }
+}
+
 // POST - إضافة موظف جديد
 export async function POST(request: Request) {
   try {
@@ -163,6 +195,13 @@ export async function POST(request: Request) {
     
     const body = await request.json()
     const { staffCode, name, phone, position, salary, notes, workingHours, monthlyVacationDays, shiftStartTime, shiftEndTime, coachTarget } = body
+    const profileImage = pickStaffImage(body.profileImage)
+
+    //  مسافة زيادة في الاسم كانت بتفصل الكوتش عن اشتراكاته
+    const staffName = cleanCoachName(name)
+    if (!staffName) {
+      return NextResponse.json({ error: 'اسم الموظف مطلوب' }, { status: 400 })
+    }
 
     // ✅ التحقق من وجود staffCode
     if (!staffCode) {
@@ -183,7 +222,7 @@ export async function POST(request: Request) {
     const staff = await prisma.staff.create({
       data: {
         staffCode: staffCode,
-        name,
+        name: staffName,
         phone,
         position,
         // المرتب للأدمن والأونر فقط
@@ -196,6 +235,12 @@ export async function POST(request: Request) {
         coachTarget: coachTarget !== undefined && coachTarget !== null && coachTarget !== '' ? parseFloat(coachTarget) : 0,
       },
     })
+
+    if (profileImage) {
+      await saveStaffImage(staff.id, profileImage)
+      ;(staff as any).profileImage = profileImage
+    }
+    gateSyncStaff(staff.id, profileImage || undefined)
 
     createAuditLog({
       userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,
@@ -236,8 +281,16 @@ export async function PUT(request: Request) {
     const body = await request.json()
     const { id, staffCode, name, phone, position, salary, salesTarget, salesCommissionType, salesCommissionRate, salesCommissionTiers, salesCommissionFromTotal, coachTarget, notes, isActive, customPosition, workingHours, monthlyVacationDays, shiftStartTime, shiftEndTime, joinedDate, terminatedAt, salaryChangeReason } = body
 
+    //  💰 canEditStaff لوحدها (زي الريسبشن) مش كفاية لتعديل تارجت أو عمولة السيلز
+    const canEditCommission = canSeeAllSalesCommissions(user)
+    if (!canEditCommission && SALES_COMMISSION_FIELDS.some(field => body[field] !== undefined)) {
+      return NextResponse.json({ error: 'تعديل تارجت وعمولة السيلز للإدارة ومسؤول السيلز بس' }, { status: 403 })
+    }
+
     // ✅ تحضير البيانات للتحديث (فقط الحقول المسموحة)
     const updateData: any = {}
+    //  📷 الصورة — لصاحب صلاحية تعديل الموظفين بس
+    const profileImage = hasEditStaff ? pickStaffImage(body.profileImage) : undefined
 
     // For salary change logging — fetch current salary FIRST
     let prevSalary: number | null = null
@@ -248,7 +301,12 @@ export async function PUT(request: Request) {
 
     // 🔒 الحقول العامة (اسم/تليفون/منصب/ملاحظات/الخ) — تتطلب canEditStaff
     if (hasEditStaff) {
-      if (name !== undefined) updateData.name = name
+      if (name !== undefined) {
+        updateData.name = cleanCoachName(name)
+        if (!updateData.name) {
+          return NextResponse.json({ error: 'اسم الموظف مطلوب' }, { status: 400 })
+        }
+      }
       if (phone !== undefined) updateData.phone = phone
       if (position !== undefined) updateData.position = position
       if (notes !== undefined) updateData.notes = notes
@@ -275,7 +333,7 @@ export async function PUT(request: Request) {
     // المرتب للأدمن والأونر فقط
     if (salary !== undefined && (user.role === 'OWNER' || user.role === 'ADMIN')) updateData.salary = salary
 
-    // 💼 حقول السيلز (تارجت/نوع العمولة/نسبة/شرائح) — مسموحة لكل من عنده canEditStaff أو canManageSales
+    // 💼 حقول السيلز (تارجت/نوع العمولة/نسبة/شرائح) — للإدارة ومسؤول السيلز بس (الفحص فوق)
     if (salesTarget !== undefined) {
       updateData.salesTarget = salesTarget !== null && salesTarget !== '' ? parseFloat(salesTarget) : 0
     }
@@ -316,38 +374,23 @@ export async function PUT(request: Request) {
     //  لو مفيش حقول Prisma عادية للتحديث (مثلاً حفظ العمولة بس) — منعملش update فاضي،
     //  نجيب الموظف عشان الـ response/audit. الحفظ الفعلي للعمولة بيتم بـ raw SQL تحت.
     const staffBefore = await prisma.staff.findUnique({ where: { id } })
-    const staff = Object.keys(updateData).length > 0
-      ? await prisma.staff.update({ where: { id }, data: updateData })
-      : await prisma.staff.findUnique({ where: { id } })
-
-    if (!staff) {
+    if (!staffBefore) {
       return NextResponse.json({ error: 'الموظف غير موجود' }, { status: 404 })
     }
 
-    //  ✏️ تغيير اسم الموظف: الاشتراكات والحصص بتحفظ اسم الكوتش نفسه، فلازم الاسم الجديد
-    //  يتكتب فيها كمان — وإلا الكوتش بيختفي من فلاتر المزيد/البي تي وأكونته ميشوفش عملاءه
-    let renamedRows: Record<string, number> | null = null
-    const oldName = (staffBefore?.name || '').trim()
-    const newName = (staff.name || '').trim()
-    if (oldName && newName && oldName !== newName) {
-      //  لو فيه موظف تاني لسه بنفس الاسم القديم، مش هنعرف الصفوف دي بتاعة مين — منغيرش حاجة
-      const sameOldName = await prisma.staff.count({ where: { name: oldName, id: { not: id } } })
-      if (sameOldName === 0) {
-        try {
-          const [pt, ptSessions, more, moreSessions, schedules, groupClasses] = await prisma.$transaction([
-            prisma.pT.updateMany({ where: { coachName: oldName }, data: { coachName: newName } }),
-            prisma.pTSession.updateMany({ where: { coachName: oldName }, data: { coachName: newName } }),
-            prisma.more.updateMany({ where: { coachName: oldName }, data: { coachName: newName } }),
-            prisma.moreSession.updateMany({ where: { coachName: oldName }, data: { coachName: newName } }),
-            prisma.classSchedule.updateMany({ where: { coachName: oldName }, data: { coachName: newName } }),
-            prisma.groupClass.updateMany({ where: { instructorName: oldName }, data: { instructorName: newName } }),
-          ])
-          renamedRows = { pt: pt.count, ptSessions: ptSessions.count, more: more.count, moreSessions: moreSessions.count, schedules: schedules.count, groupClasses: groupClasses.count }
-        } catch (e) {
-          console.error('staff rename cascade failed:', e)
-        }
-      }
-    }
+    //  ✏️ تغيير اسم الموظف: الاشتراكات والحصص بتحفظ اسم الكوتش نفسه، فالاسم الجديد لازم
+    //  يتكتب فيها — وإلا الكوتش بيختفي من فلاتر المزيد/البي تي وأكونته ميشوفش عملاءه.
+    //  كله في transaction واحدة: يا الاسم والاشتراكات يتغيّروا مع بعض، يا ولا حاجة.
+    let renamedRows: RenamedRows | null = null
+    const staff = Object.keys(updateData).length > 0
+      ? await prisma.$transaction(async (tx) => {
+          const updated = await tx.staff.update({ where: { id }, data: updateData })
+          if (updateData.name !== undefined && updateData.name !== staffBefore.name) {
+            renamedRows = await renameCoachEverywhere(tx, id, staffBefore.name, updateData.name)
+          }
+          return updated
+        }, { timeout: 30000 })
+      : staffBefore
 
     //  💼 كتابة حقول العمولة بـ raw SQL (drift-safe) — كل عمود اتبعت بس
     try {
@@ -365,6 +408,18 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'فشل حفظ إعدادات العمولة' }, { status: 500 })
     }
 
+    //  📷 الصورة (لو اتغيّرت فعلاً) + البوابات
+    let imageChanged: string | null | undefined = undefined
+    if (profileImage !== undefined && profileImage !== ((staffBefore as any)?.profileImage ?? null)) {
+      try {
+        await saveStaffImage(staff.id, profileImage)
+        imageChanged = profileImage
+      } catch (e) {
+        console.error('staff image update failed:', e)
+      }
+    }
+    gateSyncStaff(staff.id, imageChanged)
+
     // Salary change log — if salary changed, record it for HR audit
     if (salary !== undefined && (user.role === 'OWNER' || user.role === 'ADMIN') && salary !== prevSalary) {
       await prisma.salaryChangeLog.create({
@@ -381,7 +436,7 @@ export async function PUT(request: Request) {
     createAuditLog({
       userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,
       action: 'UPDATE', resource: 'Staff', resourceId: staff.id,
-      details: { staffCode: staff.staffCode, name: staff.name, fieldChanges: await buildFieldChanges(staffBefore, updateData), ...(renamedRows ? { renamedRows } : {}) },
+      details: { staffCode: staff.staffCode, name: staff.name, fieldChanges: await buildFieldChanges(staffBefore, updateData), ...(renamedRows ? { renamedRows: renamedRows as RenamedRows } : {}) },
       ipAddress: getIpAddress(request), userAgent: getUserAgent(request), status: 'success'
     })
 
@@ -391,8 +446,9 @@ export async function PUT(request: Request) {
     if (commissionRaw.rate !== undefined) staffOut.salesCommissionRate = commissionRaw.rate
     if (commissionRaw.tiers !== undefined) staffOut.salesCommissionTiers = commissionRaw.tiers
     if (commissionRaw.fromTotal !== undefined) staffOut.salesCommissionFromTotal = commissionRaw.fromTotal === 1
+    if (imageChanged !== undefined) staffOut.profileImage = imageChanged
 
-    return NextResponse.json(staffOut)
+    return NextResponse.json(canEditCommission ? staffOut : withoutSalesCommission(staffOut))
   } catch (error: any) {
     console.error('Error updating staff:', error)
 
@@ -457,6 +513,12 @@ export async function DELETE(request: Request) {
       //  وأخيرًا الموظف نفسه
       prisma.staff.delete({ where: { id } }),
     ])
+
+    //  🚪 نشيله من البوابات — السجلات في GateMemberSync متسجّلة بالـ id فمسح الموظف قبلها مش مشكلة
+    import('../../../lib/gates/sync')
+      .then(({ removeStaffFromGates }) => removeStaffFromGates(id))
+      .then(r => { if (r.errors.length) console.error('[gates] remove staff:', r.errors) })
+      .catch(e => console.error('[gates] remove staff failed:', e?.message || e))
 
     createAuditLog({
       userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,

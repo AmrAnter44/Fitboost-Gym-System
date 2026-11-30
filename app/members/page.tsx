@@ -9,6 +9,8 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { usePermissions } from '../../hooks/usePermissions'
 import { maskPhone } from '../../lib/maskPhone'
 import PermissionDenied from '../../components/PermissionDenied'
+import PTRemainingList from '../../components/PTRemainingList'
+import { formatReceiptPaymentMethod } from '../../lib/paymentHelpers'
 import { useAdminDate } from '../../contexts/AdminDateContext'
 import { formatDateYMD, calculateRemainingDays } from '../../lib/dateFormatter'
 import { getPackageName } from '../../lib/memberUtils'
@@ -122,6 +124,8 @@ function MembersPageContent() {
   const [remainingWAStarting, setRemainingWAStarting] = useState(false)
   //  ☑️ اللي هيتبعتلهم — بيبدأ فاضي عشان مفيش رسالة تتبعت لحد من غير ما تختاره
   const [remainingWASelected, setRemainingWASelected] = useState<Set<string>>(() => new Set())
+  //  💰 تبويب البواقي: الاشتراكات ولا الـ PT
+  const [remainingKind, setRemainingKind] = useState<'subs' | 'pt'>('subs')
   const toast = useToast()
   const { settings } = useServiceSettings()
   const queryClient = useQueryClient()
@@ -2344,8 +2348,29 @@ function MembersPageContent() {
           )
         }
 
+        const canSeePTRemaining = hasPermission('canViewPT')
         return (
           <div dir={direction}>
+            {/* 💰 اختيار: بواقي الاشتراكات / بواقي الـ PT */}
+            {canSeePTRemaining && (
+              <div className="flex gap-2 mb-4" role="tablist" data-remaining-kind>
+                {([
+                  { key: 'subs', label: tr('بواقي الاشتراكات', 'Subscriptions dues') + ` (${withRemaining.length})` },
+                  { key: 'pt', label: tr('بواقي PT', 'PT dues') },
+                ] as const).map(o => (
+                  <button key={o.key} type="button" role="tab" aria-selected={remainingKind === o.key}
+                    onClick={() => setRemainingKind(o.key)}
+                    className={`px-4 py-2 rounded-lg text-sm font-bold ring-1 transition-colors ${remainingKind === o.key
+                      ? 'bg-amber-600 ring-amber-600 text-white'
+                      : 'bg-white dark:bg-gray-800 ring-gray-200 dark:ring-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {canSeePTRemaining && remainingKind === 'pt' ? (
+              <PTRemainingList canExport={canExportRemaining} />
+            ) : (<>
             {/* ملخص */}
             <div className="bg-orange-50 dark:bg-orange-900/20 ring-1 ring-orange-300 dark:ring-orange-700 rounded-2xl p-4 mb-6">
               <div className="flex items-center gap-3 mb-3">
@@ -2488,6 +2513,7 @@ function MembersPageContent() {
             {renderSection(tr('موعدهم اليوم', 'Due today'), '', dueToday, 'border-yellow-400 bg-yellow-50 dark:bg-yellow-900/20')}
             {renderSection(tr('موعدهم قادم', 'Upcoming'), '', upcoming, 'border-green-400 bg-green-50 dark:bg-green-900/20')}
             {renderSection(tr('بدون موعد محدد', 'No due date'), '', noDate, 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800')}
+            </>)}
           </div>
         )
       })() : (
@@ -3096,11 +3122,7 @@ function MembersPageContent() {
                               <div>
                                 <span className="text-gray-500 dark:text-gray-400 dark:text-gray-500 dark:text-gray-400">{locale === 'ar' ? 'الطريقة:' : 'Method:'}</span>
                                 <span className="font-semibold mr-2">
-                                  {receipt.paymentMethod === 'cash' ? (locale === 'ar' ? 'كاش ' : 'Cash ')
-                                    : receipt.paymentMethod === 'visa' ? (locale === 'ar' ? 'فيزا ' : 'Visa ')
-                                    : receipt.paymentMethod === 'instapay' ? (locale === 'ar' ? 'إنستاباي ' : 'Instapay ')
-                                    : (locale === 'ar' ? 'محفظة ' : 'Wallet ')
-                                  }
+                                  {formatReceiptPaymentMethod(receipt.paymentMethod, receipt.amount, locale)}
                                 </span>
                               </div>
                               {itemDetails.packageType && (

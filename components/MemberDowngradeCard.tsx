@@ -2,20 +2,21 @@
 
 // ⬇️ كارت داون جريد في بروفايل العضو — بيظهر بس لما الشروط تتحقق
 //  (عليه باقي + عدّى ميعاده) — حتى لو الاشتراك منتهي
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useToast } from '@/contexts/ToastContext'
 
 interface Opt { id: string; name: string; price: number; duration: number; icon?: string }
 interface Info { eligible: boolean; paid: number; remaining: number; calls: number; options: Opt[]; suggested: Opt | null; remainingDueDate: string | null }
 
-export default function MemberDowngradeCard({ memberId, startDate, expiryDate, refreshKey, onDone }: { memberId: string; startDate?: string | null; expiryDate?: string | null; refreshKey?: unknown; onDone: () => void }) {
+export default function MemberDowngradeCard({ memberId, startDate, expiryDate, refreshKey, onDone, fallback = null }: { memberId: string; startDate?: string | null; expiryDate?: string | null; refreshKey?: unknown; onDone: () => void; fallback?: ReactNode }) {
   const { tr, locale } = useLanguage()
   const toast = useToast()
   const [info, setInfo] = useState<Info | null>(null)
   const [open, setOpen] = useState(false)
   const [offerId, setOfferId] = useState('')
   const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -23,10 +24,11 @@ export default function MemberDowngradeCard({ memberId, startDate, expiryDate, r
       .then(r => (r.ok ? r.json() : null))
       .then(d => { if (alive) setInfo(d) })
       .catch(() => alive && setInfo(null))
+      .finally(() => alive && setLoaded(true))
     return () => { alive = false }
   }, [memberId, refreshKey])
 
-  if (!info?.eligible || !info.suggested) return null
+  if (!info?.eligible || !info.suggested) return loaded ? <>{fallback}</> : null
 
   const money = (n: number) => `${Math.round(n).toLocaleString(locale === 'ar' ? 'ar-EG' : 'en-US')} ${tr('ج.م', 'EGP')}`
   const chosen = info.options.find(o => o.id === offerId) || info.suggested

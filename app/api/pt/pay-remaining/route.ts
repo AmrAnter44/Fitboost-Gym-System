@@ -116,7 +116,7 @@ export async function POST(request: Request) {
 
       const updatedPT = await tx.pT.update({
         where: { ptNumber: pt.ptNumber },
-        data: { remainingAmount: newRemainingAmount }
+        data: { remainingAmount: newRemainingAmount, ...(newRemainingAmount <= 0 ? { remainingDueDate: null } : {}) }
       })
 
       const receiptNumber = await getNextReceiptNumber(tx)

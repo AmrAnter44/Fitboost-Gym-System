@@ -9,6 +9,7 @@ import PaymentMethodSelector from '../../../components/Paymentmethodselector'
 import Link from 'next/link'
 import RenewalForm from '../../../components/RenewalForm'
 import UpgradeForm from '../../../components/UpgradeForm'
+import DowngradeForm from '../../../components/DowngradeForm'
 import TransferMembershipForm from '../../../components/TransferMembershipForm'
 import NationalIdInput from '../../../components/NationalIdInput'
 import QuickMemberFollowUpModal from '../../../components/QuickMemberFollowUpModal'
@@ -24,13 +25,15 @@ import MemberDowngradeCard from '../../../components/MemberDowngradeCard'
 import { maskPhone, displayPhone } from '../../../lib/maskPhone'
 import PermissionDenied from '../../../components/PermissionDenied'
 import MemberGateCard from '../../../components/gates/MemberGateCard'
-import type { PaymentMethod } from '../../../lib/paymentHelpers'
+import { formatReceiptPaymentMethod, type PaymentMethod } from '../../../lib/paymentHelpers'
 import { useLanguage } from '../../../contexts/LanguageContext'
 import { useToast } from '../../../contexts/ToastContext'
 import { useServiceSettings } from '../../../contexts/ServiceSettingsContext'
 import FreeSessionModal from '../../../components/FreeSessionModal'
 import CoachSelector from '../../../components/CoachSelector'
 import SalesStaffSelector from '../../../components/SalesStaffSelector'
+import { ownSalesId } from '../../../lib/ownSales'
+import { isDueDatePassed } from '../../../lib/ptDueDate'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -213,6 +216,7 @@ export default function MemberDetailPage() {
  const { hasPermission, user: currentUser, loading: permissionsLoading, permissions } = usePermissions()
  //  قيد إخفاء أرقام الأعضاء: بنتشيّك على القيمة الخام عشان الأونر/الأدمن يشوفوا الأرقام عادي
  const hideNumbers = permissions?.hideMemberNumbers === true
+ const ownSales = ownSalesId(currentUser, hasPermission('canManageSales')) // السيلز العادي يضيف لنفسه بس
  const canOverrideInvitationSales = currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN'
  //  إسقاط المديونية للمالك والأدمن بس — الباقي يقدر يدفع بس
  const canWaiveRemaining = currentUser?.role === 'OWNER' || currentUser?.role === 'ADMIN'
@@ -259,12 +263,14 @@ export default function MemberDetailPage() {
  const [followUpHistoryLoading, setFollowUpHistoryLoading] = useState(false)
  //  مفتوحة افتراضياً عشان اليوزر يشوف سجل المتابعات على طول
  const [showUpgradeForm, setShowUpgradeForm] = useState(false)
+ const [showDowngradeForm, setShowDowngradeForm] = useState(false)
+ const [photoBusy, setPhotoBusy] = useState(false) // الصورة بتترفع/بتتفحص على البوابة
  const [showTransferForm, setShowTransferForm] = useState(false)
  const [lastReceiptNumber, setLastReceiptNumber] = useState<number | null>(null)
  const [ptSubscription, setPtSubscription] = useState<any>(null)
  //  🥋 مودال تعديل تفاصيل الـ PT (الكوتش + الحصص + السعر + الانتهاء)
  const [showPTEdit, setShowPTEdit] = useState(false)
- const [ptEditForm, setPtEditForm] = useState({ coachName: '', sessionsPurchased: 0, sessionsRemaining: 0, remainingAmount: 0, expiryDate: '', sessionsLimitUntilPaid: '' })
+ const [ptEditForm, setPtEditForm] = useState({ coachName: '', sessionsPurchased: 0, sessionsRemaining: 0, remainingAmount: 0, remainingDueDate: '', expiryDate: '', sessionsLimitUntilPaid: '' })
  const [ptLimitTouched, setPtLimitTouched] = useState(false) //  🔒 الموظف غيّر خانة حد الحصص؟
  const [ptEditSaving, setPtEditSaving] = useState(false)
  const [ptCoaches, setPtCoaches] = useState<any[]>([]) //  قايمة كباتن الـ PT (كل الكباتن — زي صفحة الـ PT)
@@ -277,6 +283,7 @@ export default function MemberDetailPage() {
      sessionsPurchased: ptSubscription.sessionsPurchased || 0,
      sessionsRemaining: ptSubscription.sessionsRemaining || 0,
      remainingAmount: ptSubscription.remainingAmount || 0,
+     remainingDueDate: ptSubscription.remainingDueDate ? formatDateYMD(ptSubscription.remainingDueDate) : '',
      expiryDate: ptSubscription.expiryDate ? formatDateYMD(ptSubscription.expiryDate) : '',
      //  اشتراك مقفول (0) بيتعرض فاضي — "0" معناها "من غير حد" وكانت هتفك القفل
      sessionsLimitUntilPaid: sessionsLeftBeforePayment(ptSubscription) ? String(sessionsLeftBeforePayment(ptSubscription)) : '',
@@ -296,6 +303,7 @@ export default function MemberDetailPage() {
          sessionsPurchased: ptEditForm.sessionsPurchased,
          sessionsRemaining: ptEditForm.sessionsRemaining,
          remainingAmount: ptEditForm.remainingAmount,
+         remainingDueDate: ptEditForm.remainingDueDate || null,
          expiryDate: ptEditForm.expiryDate || undefined,
          //  🔒 حد الحصص بيتبعت بس لو الموظف غيّره (أو الباقي بقى صفر → يتمسح)
          ...(ptLimitTouched || !(ptEditForm.remainingAmount > 0)
@@ -2812,7 +2820,20 @@ export default function MemberDetailPage() {
  </p>
  {lastReceipt ? (
  <div>
+ {/* 🔗 الرقم بيفتح الإيصال نفسه، وباقي الكارت بيفتح السجل. بعد الدفع الرقم بيتحدّث قبل بيانات
+ الإيصال — فاللينك بيظهر بس لما الاتنين يبقوا لنفس الإيصال */}
+ {hasPermission('canViewReceipts') && lastReceipt.id && lastReceipt.receiptNumber === lastReceiptNumber ? (
+ <Link
+ href={`/receipts?receipt=${encodeURIComponent(lastReceipt.id)}`}
+ onClick={(e) => e.stopPropagation()}
+ title={locale === 'ar' ? 'افتح الإيصال' : 'Open receipt'}
+ className="inline-block text-2xl font-bold text-green-300 underline decoration-dotted underline-offset-4 hover:decoration-solid"
+ >
+ #{lastReceiptNumber}
+ </Link>
+ ) : (
  <p className="text-2xl font-bold text-green-300">#{lastReceiptNumber}</p>
+ )}
  <p className="text-xs opacity-75 mt-1">
  {lastReceipt.amount} {t('memberDetails.egp')} • {new Date(lastReceipt.createdAt).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric' })}
  </p>
@@ -3314,6 +3335,12 @@ export default function MemberDetailPage() {
  <p className="text-xl md:text-2xl font-bold text-yellow-300">
  {ptSubscription.remainingAmount} {tr('ج.م', 'EGP')}
  </p>
+ {(ptSubscription.remainingAmount || 0) > 0 && ptSubscription.remainingDueDate && (
+ <p data-pt-due className="text-xs font-bold mt-1">
+ {tr('ميعاد الدفع', 'Due')}: {formatDateYMD(ptSubscription.remainingDueDate)}
+ {isDueDatePassed(ptSubscription.remainingDueDate) && tr(' (متأخر)', ' (overdue)')}
+ </p>
+ )}
  </div>
  </div>
 
@@ -3501,7 +3528,7 @@ export default function MemberDetailPage() {
  </div>
  )}
 
- {/* ⬇️ داون جريد — بيظهر بس لو عليه باقي وعدّى ميعاده */}
+ {/* ⬇️ داون جريد — لو عليه باقي وعدّى ميعاده بيظهر كارت الباقي المتأخر، غير كده كارت عادي زي الترقية */}
  {hasPermission('canCreateMembers') && member?.id && !member?.isBanned && (
  <MemberDowngradeCard
  memberId={member.id}
@@ -3509,6 +3536,21 @@ export default function MemberDetailPage() {
  expiryDate={member.expiryDate as any}
  refreshKey={`${member.remainingAmount}|${member.expiryDate}`}
  onDone={() => { fetchMember(); fetchMemberReceipts() }}
+ fallback={member?.startDate && member?.expiryDate && new Date(member.expiryDate) >= new Date(new Date().setHours(0, 0, 0, 0)) ? (
+ <div className="bg-white dark:bg-gray-800 rounded-xl shadow p-4 border-s-4 border-rose-500" data-downgrade-card>
+ <div className="flex items-center justify-between mb-2">
+ <p className="text-xs text-gray-600 dark:text-white font-semibold truncate">{locale === 'ar' ? 'داون جريد' : 'Downgrade'}</p>
+ </div>
+ <p className="text-xs text-gray-500 dark:text-gray-400 mb-2 line-clamp-2 min-h-[2rem]">{locale === 'ar' ? 'نقل العضو لباقة أرخص' : 'Move to a cheaper package'}</p>
+ <button
+ onClick={() => setShowDowngradeForm(true)}
+ disabled={loading}
+ className="w-full bg-rose-600 text-white text-xs py-1.5 rounded hover:bg-rose-700 disabled:bg-gray-400 disabled:cursor-not-allowed font-bold"
+ >
+ {locale === 'ar' ? 'داون جريد' : 'Downgrade'}
+ </button>
+ </div>
+ ) : null}
  />
  )}
 
@@ -3844,6 +3886,7 @@ export default function MemberDetailPage() {
  <div className="mb-4">
  <ImageUpload
  gateCapture
+ onBusyChange={setPhotoBusy}
  currentImage={editBasicInfoData.profileImage}
  onImageChange={(imageUrl) => setEditBasicInfoData({ ...editBasicInfoData, profileImage: imageUrl })}
  disabled={loading}
@@ -4264,6 +4307,10 @@ export default function MemberDetailPage() {
  value={editBasicInfoData.salesStaffId}
  onChange={(salesStaffId) => setEditBasicInfoData({ ...editBasicInfoData, salesStaffId })}
  requireConfirmIfChanging
+ onlyStaff={ownSales ? { id: ownSales, name: currentUser?.name || '' } : null}
+ locked={ownSales && (member as any)?.salesStaffId
+ ? { reason: tr('تغيير السيلز للأدمن أو مسؤول السيلز بس', 'Only an admin or sales manager can change this'), valueName: member?.salesStaff?.name }
+ : undefined}
  />
  </div>
 
@@ -4364,7 +4411,7 @@ export default function MemberDetailPage() {
  <button
  type="button"
  onClick={handleEditBasicInfo}
- disabled={loading || !editBasicInfoData.name.trim() || !editBasicInfoData.phone.trim()}
+ disabled={loading || photoBusy || !editBasicInfoData.name.trim() || !editBasicInfoData.phone.trim()}
  className="flex-1 bg-primary-600 text-primary-contrast py-2 rounded-lg hover:bg-primary-700 disabled:bg-gray-400 font-bold text-sm"
  >
  {loading ? t('memberDetails.editModal.buttons.saving') : `${t('memberDetails.editModal.buttons.save')}`}
@@ -4464,6 +4511,7 @@ export default function MemberDetailPage() {
  {invitationSalesStaff.length > 0 && (() => {
  const memberSalesId = (member as any)?.salesStaffId
  const lockToMemberSales = !!memberSalesId && !canOverrideInvitationSales
+ const lockToMe = !memberSalesId && !!ownSales
  const memberSalesName = memberSalesId
  ? invitationSalesStaff.find(s => s.id === memberSalesId)?.name || '—'
  : null
@@ -4478,16 +4526,18 @@ export default function MemberDetailPage() {
  </div>
  )}
  <select
- value={lockToMemberSales ? memberSalesId : invitationData.salesStaffId}
+ data-invitation-sales
+ value={lockToMemberSales ? memberSalesId : lockToMe ? ownSales! : invitationData.salesStaffId}
  onChange={(e) => setInvitationData({ ...invitationData, salesStaffId: e.target.value })}
- disabled={lockToMemberSales}
+ disabled={lockToMemberSales || lockToMe}
  className={`w-full px-4 py-3 border rounded-lg focus:outline-none ${
- lockToMemberSales
+ lockToMemberSales || lockToMe
  ? 'border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 cursor-not-allowed'
  : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:border-primary-500 dark:focus:border-primary-400'
  }`}
  >
  <option value="">{tr('— بدون تعيين (تلقائي) —', '— Unassigned (auto) —')}</option>
+ {lockToMe && !invitationSalesStaff.some(s => s.id === ownSales) && <option value={ownSales!}>{currentUser?.name}</option>}
  {invitationSalesStaff.map(s => {
  const isLeast = s.id === [...invitationSalesStaff].sort((a, b) => a.leadsCount - b.leadsCount)[0]?.id
  return (
@@ -5445,7 +5495,13 @@ export default function MemberDetailPage() {
  <span>{locale === 'ar' ? 'السعر' : 'Price'}: <strong className="text-gray-700 dark:text-gray-200">{entry.subscriptionPrice}</strong></span>
  )}
  {entry.receiptNumber != null && (
+ hasPermission('canViewReceipts') ? (
+ <Link href={`/receipts?receipt=${encodeURIComponent(entry.id)}`} title={locale === 'ar' ? 'افتح الإيصال' : 'Open receipt'} className="font-bold text-orange-700 dark:text-orange-300 underline decoration-dotted underline-offset-2">
+ {locale === 'ar' ? 'إيصال' : 'Receipt'} #{entry.receiptNumber}
+ </Link>
+ ) : (
  <span>{locale === 'ar' ? 'إيصال' : 'Receipt'} #{entry.receiptNumber}</span>
+ )
  )}
  {entry.staffName && (
  <span>{locale === 'ar' ? 'بواسطة' : 'By'}: {entry.staffName}</span>
@@ -5879,6 +5935,20 @@ export default function MemberDetailPage() {
  />
  )}
 
+ {/* نموذج الداون جريد */}
+ {showDowngradeForm && member && (
+ <DowngradeForm
+ member={member as any}
+ onSuccess={(d) => {
+ setShowDowngradeForm(false)
+ fetchMember()
+ fetchMemberReceipts()
+ toast.success(locale === 'ar' ? `اتعمل داون جريد لـ ${d.newPackage} — إيصال #${d.receiptNumber}` : `Downgraded to ${d.newPackage} — receipt #${d.receiptNumber}`)
+ }}
+ onClose={() => setShowDowngradeForm(false)}
+ />
+ )}
+
  {/* نموذج نقل العضوية */}
  {showTransferForm && member && (
  <TransferMembershipForm
@@ -5978,10 +6048,7 @@ export default function MemberDetailPage() {
  if (has('inbody')) return { label: 'InBody', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' }
  return { label: locale === 'ar' ? 'عضوية' : 'Membership', cls: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300' }
  })()
- const paymentMethodLabel = receipt.paymentMethod === 'cash' ? (locale === 'ar' ? 'كاش ' : 'Cash ')
- : receipt.paymentMethod === 'visa' ? (locale === 'ar' ? 'فيزا ' : 'Visa ')
- : receipt.paymentMethod === 'instapay' ? (locale === 'ar' ? 'إنستاباي ' : 'Instapay ')
- : (locale === 'ar' ? 'محفظة ' : 'Wallet ')
+ const paymentMethodLabel = formatReceiptPaymentMethod(receipt.paymentMethod, receipt.amount, locale)
 
  const sendReceiptOnWhatsApp = () => {
  if (!member?.phone) {
@@ -6023,9 +6090,19 @@ export default function MemberDetailPage() {
  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
  <div className="flex-1">
  <div className="flex items-center gap-3 mb-2">
+ {hasPermission('canViewReceipts') ? (
+ <Link
+ href={`/receipts?receipt=${encodeURIComponent(receipt.id)}`}
+ title={locale === 'ar' ? 'افتح الإيصال' : 'Open receipt'}
+ className="bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300 px-3 py-1 rounded-full text-sm font-bold underline decoration-dotted underline-offset-2 hover:bg-orange-200 dark:hover:bg-orange-900/70 transition-colors duration-200"
+ >
+ #{receipt.receiptNumber}
+ </Link>
+ ) : (
  <span className="bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300 px-3 py-1 rounded-full text-sm font-bold">
  #{receipt.receiptNumber}
  </span>
+ )}
  <span className={`px-3 py-1 rounded-full text-xs font-bold ${typeInfo.cls}`}>
  {typeInfo.label}
  </span>
@@ -7048,6 +7125,12 @@ export default function MemberDetailPage() {
  <input type="date" value={ptEditForm.expiryDate} onChange={(e) => setPtEditForm({ ...ptEditForm, expiryDate: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white text-sm" />
  </div>
  </div>
+ {ptEditForm.remainingAmount > 0 && (
+ <div>
+ <label htmlFor="pt-edit-due" className="block text-sm font-bold mb-1.5 dark:text-gray-200">{locale === 'ar' ? 'ميعاد دفع الباقي' : 'Remaining due date'}</label>
+ <input id="pt-edit-due" type="date" value={ptEditForm.remainingDueDate} onChange={(e) => setPtEditForm({ ...ptEditForm, remainingDueDate: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-orange-300 dark:border-orange-600 bg-orange-50 dark:bg-orange-900/40 dark:text-white text-sm" />
+ </div>
+ )}
  {/* 🔒 حد الحصص لحد دفع الباقي — بيظهر بس لو فيه باقي */}
  {ptEditForm.remainingAmount > 0 && (
  <div>

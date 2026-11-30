@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { coachNamesFor } from '../../../../lib/coachNames'
 import { verifyAuth } from '../../../../lib/auth'
 
 export const dynamic = 'force-dynamic'
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
         const pt = await prisma.pT.findFirst({
           where: {
             phone: { contains: tail },
-            OR: [{ coachUserId: user.userId }, { coachName: staff.name }],
+            OR: [{ coachUserId: user.userId }, { coachName: { in: await coachNamesFor(staff.name) } }],
           },
           select: { ptNumber: true },
         })

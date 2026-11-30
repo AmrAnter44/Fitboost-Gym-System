@@ -13,6 +13,7 @@ import {
 import { createAuditLog, getIpAddress, getUserAgent } from '../../../../lib/auditLog'
 import { activatePendingPTIfNeeded } from '../../../../lib/ptPendingRenewal'
 import { memberNumberForPhone } from '../../../../lib/memberLookup'
+import { parseDueDate } from '../../../../lib/ptDueDate'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,6 +58,10 @@ export async function PUT(request: Request) {
       ...(coachName !== undefined ? { coachName: coachName || pending.coachName } : {}),
       ...(remainingAmount !== undefined ? { remainingAmount: Math.max(0, Math.round(Number(remainingAmount) || 0)) } : {}),
     }
+
+    //  📅 ميعاد دفع الباقي — بيتمسح لو مفيش باقي
+    if (body.remainingDueDate !== undefined) updated.remainingDueDate = parseDueDate(body.remainingDueDate)?.toISOString() ?? null
+    if (!(Number(updated.remainingAmount) > 0)) updated.remainingDueDate = null
 
     await prisma.$executeRawUnsafe(
       `UPDATE PT SET pendingRenewalData = ? WHERE ptNumber = ?`,
@@ -188,7 +193,11 @@ export async function POST(request: Request) {
       })
 
       //  تحديث الباقي المخزّن في المعلّق (raw SQL)
-      const updatedPending = { ...pending, remainingAmount: newPendingRemaining }
+      const updatedPending = {
+        ...pending,
+        remainingAmount: newPendingRemaining,
+        ...(newPendingRemaining <= 0 ? { remainingDueDate: null } : {}),
+      }
       await tx.$executeRawUnsafe(
         `UPDATE PT SET pendingRenewalData = ? WHERE ptNumber = ?`,
         JSON.stringify(updatedPending),

@@ -8,6 +8,7 @@ import { useDebounce } from '../../hooks/useDebounce'
 import { ReceiptToPrint } from '../../components/ReceiptToPrint'
 import PaymentMethodSelector from '../../components/Paymentmethodselector'
 import { usePermissions } from '../../hooks/usePermissions'
+import { ownSalesId } from '../../lib/ownSales'
 import { useLanguage } from '../../contexts/LanguageContext'
 import { useToast } from '../../contexts/ToastContext'
 import { useServiceSettings } from '../../contexts/ServiceSettingsContext'
@@ -34,7 +35,8 @@ interface DayUseEntry {
 
 export default function DayUsePage() {
   const { t, tr, direction } = useLanguage()
-  const { user } = usePermissions()
+  const { user, hasPermission } = usePermissions()
+  const ownSales = ownSalesId(user, hasPermission('canManageSales')) // السيلز العادي يضيف لنفسه بس
   const toast = useToast()
   const { settings } = useServiceSettings()
   const queryClient = useQueryClient()
@@ -593,15 +595,18 @@ export default function DayUsePage() {
                 />
               </div>
 
-              {salesStaffList.length > 0 && (
+              {(ownSales || salesStaffList.length > 0) && (
                 <div>
                   <label className="block text-sm font-medium mb-1">{tr('موظف السيلز', 'Sales staff')}</label>
                   <select
-                    value={formData.salesStaffId}
+                    data-dayuse-sales
+                    value={ownSales || formData.salesStaffId}
+                    disabled={!!ownSales}
                     onChange={(e) => setFormData({ ...formData, salesStaffId: e.target.value })}
-                    className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
+                    className="disabled:opacity-70 disabled:cursor-not-allowed w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
                   >
                     <option value="">{tr('— بدون سيلز —', '— No sales staff —')}</option>
+                    {ownSales && !salesStaffList.some(s => s.id === ownSales) && <option value={ownSales}>{user?.name}</option>}
                     {salesStaffList.map(s => (
                       <option key={s.id} value={s.id}>{s.name} ({s.leadsCount} {tr('ليد', 'leads')})</option>
                     ))}

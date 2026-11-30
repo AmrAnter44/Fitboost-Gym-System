@@ -2,8 +2,8 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useEffect, useState, useMemo } from 'react'
-import { useRouter } from 'next/navigation'
+import { Suspense, useEffect, useRef, useState, useMemo } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import nextDynamic from 'next/dynamic'
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { usePermissions } from '../../hooks/usePermissions'
@@ -27,6 +27,7 @@ import { LoadingScreen } from '../../components/Spinner'
 import { useDebounce } from '../../hooks/useDebounce'
 import PaymentMethodSelector from '../../components/Paymentmethodselector'
 import SalesStaffSelector from '../../components/SalesStaffSelector'
+import { ownSalesId } from '../../lib/ownSales'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -96,8 +97,19 @@ const MORE_RECEIPT_TYPES = [
  'تجديد المزيد'
 ]
 
+//  useSearchParams لازم يبقى جوّه Suspense وإلا البناء بيفشل
 export default function ReceiptsPage() {
+ return (
+ <Suspense fallback={null}>
+ <ReceiptsPageContent />
+ </Suspense>
+ )
+}
+
+function ReceiptsPageContent() {
  const router = useRouter()
+ //  🔗 /receipts?receipt=<id> — جاي من رقم الإيصال في بروفايل العضو: نعرض الإيصال ده بس
+ const focusedReceiptId = useSearchParams().get('receipt') || ''
  const { hasPermission, loading: permissionsLoading, user } = usePermissions()
  const { t, tr, direction } = useLanguage()
  const { confirm, isOpen, options, handleConfirm, handleCancel } = useConfirm()
@@ -179,16 +191,18 @@ export default function ReceiptsPage() {
  const {
  data: receiptsPage,
  isLoading: loading,
+ isPlaceholderData,
  error: receiptsError,
  refetch: refetchReceipts
  } = useQuery({
- queryKey: ['receipts', 'server', debouncedSearchTerm, filterType, filterPayment, currentPage, itemsPerPage],
+ queryKey: ['receipts', 'server', debouncedSearchTerm, filterType, filterPayment, currentPage, itemsPerPage, focusedReceiptId],
  queryFn: () => fetchReceiptsServerPage({
  page: currentPage,
  pageSize: itemsPerPage,
  search: debouncedSearchTerm || undefined,
  types: serverTypes,
  payment: filterPayment !== 'all' ? filterPayment : undefined,
+ receiptId: focusedReceiptId || undefined,
  }),
  placeholderData: keepPreviousData,
  enabled: !permissionsLoading && hasPermission('canViewReceipts'),
@@ -203,6 +217,7 @@ export default function ReceiptsPage() {
  const todayRevenue = receiptsPage?.todayRevenue ?? 0
 
  // جميع الـ hooks يجب أن تكون قبل أي return
+ const ownSales = ownSalesId(user, hasPermission('canManageSales')) // السيلز العادي يختار نفسه بس
  const canEditFull = hasPermission('canEditReceipts')          // تعديل كامل
  const canEditBasic = hasPermission('canEditReceiptBasic')     // تعديل محدود (اسم/تليفون + طريقة الدفع)
  const canEdit = canEditFull || canEditBasic                   // يظهر زرار التعديل لأي منهم
@@ -228,7 +243,22 @@ export default function ReceiptsPage() {
  // useEffect منفصل لإعادة ضبط الصفحة عند تغيير الفلاتر
  useEffect(() => {
  setCurrentPage(1)
- }, [debouncedSearchTerm, filterType, filterPayment])
+ }, [debouncedSearchTerm, filterType, filterPayment, focusedReceiptId])
+
+ //  بحث أو فلتر جديد وإحنا عارضين إيصال واحد → نرجع لكل الإيصالات عشان النتيجة تظهر
+ useEffect(() => {
+ if (focusedReceiptId && (debouncedSearchTerm || filterType !== 'all' || filterPayment !== 'all')) {
+ router.replace('/receipts', { scroll: false })
+ }
+ }, [focusedReceiptId, debouncedSearchTerm, filterType, filterPayment, router])
+
+ //  الإيصال المطلوب ظهر → ننزل له (على الموبايل بيبقى تحت الكروت والفلاتر). مرة واحدة لكل إيصال
+ const focusedBarRef = useRef<HTMLDivElement>(null)
+ const focusedReceipt = focusedReceiptId ? currentReceipts.find(r => r.id === focusedReceiptId) : undefined
+ const focusedReady = !!focusedReceipt && !permissionsLoading
+ useEffect(() => {
+ if (focusedReady) focusedBarRef.current?.scrollIntoView({ block: 'start' })
+ }, [focusedReady, focusedReceiptId])
 
  // حساب الصفحات — العدد الكلي جاي من السيرفر (بعد الفلاتر)
  const totalPages = Math.ceil(filteredCount / itemsPerPage)
@@ -993,6 +1023,26 @@ export default function ReceiptsPage() {
  )}
  </div>
 
+ {/* 🔗 عارضين إيصال واحد (جاي من بروفايل العضو) */}
+ {focusedReceiptId && (
+ <div ref={focusedBarRef} data-focused-receipt dir={direction} className="mb-4 scroll-mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-lg bg-orange-50 dark:bg-orange-900/20 ring-1 ring-orange-200 dark:ring-orange-800">
+ <span className="text-sm font-bold text-orange-800 dark:text-orange-300">
+ {focusedReceipt
+ ? tr(`بتشوف إيصال #${focusedReceipt.receiptNumber} بس`, `Showing receipt #${focusedReceipt.receiptNumber} only`)
+ : loading || isPlaceholderData
+ ? tr('جاري فتح الإيصال...', 'Opening receipt...')
+ : tr('الإيصال ده مش موجود. ممكن يكون اتمسح', 'This receipt was not found. It may have been deleted')}
+ </span>
+ <button
+ type="button"
+ onClick={() => router.replace('/receipts', { scroll: false })}
+ className="min-h-[44px] px-4 py-2 rounded-lg text-sm font-bold bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 ring-1 ring-gray-300 dark:ring-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200"
+ >
+ {tr('عرض كل الإيصالات', 'Show all receipts')}
+ </button>
+ </div>
+ )}
+
  {/* Receipts Display */}
  <>
  {/* Cards View */}
@@ -1418,6 +1468,23 @@ export default function ReceiptsPage() {
  </p>
  )}
  </div>
+ </div>
+ )}
+
+ {/* Downgrade Details - للداون جريد */}
+ {receipt.type === 'داون جريد باكدج' && details.isPackageDowngrade && (
+ <div className="bg-rose-50 dark:bg-rose-900/20 rounded-lg p-4 mb-4 ring-1 ring-rose-300 dark:ring-rose-700/60 text-sm space-y-1 text-gray-700 dark:text-gray-200">
+ <h4 className="font-bold text-rose-800 dark:text-rose-300 mb-2">{direction === 'rtl' ? 'تفاصيل الداون جريد' : 'Downgrade details'}</h4>
+ <p>{direction === 'rtl' ? 'السعر' : 'Price'}: <span className="font-bold">{details.oldPackagePrice} {direction === 'rtl' ? '←' : '→'} {details.newPackagePrice} {t('members.egp')}</span></p>
+ <p>{t('members.expiryDate')}: <span className="font-bold">{details.oldExpiryDate} {direction === 'rtl' ? '←' : '→'} {details.newExpiryDate}</span></p>
+ <p>{direction === 'rtl' ? 'المرتجع' : 'Refund'}: <span className="font-bold">
+ {details.refundAmount > 0
+ ? `${details.refundAmount} ${t('members.egp')} (${details.refundMethod === 'instapay' ? (direction === 'rtl' ? 'إنستاباي' : 'InstaPay') : (direction === 'rtl' ? 'كاش' : 'Cash')})`
+ : (direction === 'rtl' ? 'مفيش' : 'None')}
+ </span></p>
+ {(details.oldRemaining > 0 || details.newRemaining > 0) && (
+ <p>{direction === 'rtl' ? 'الباقي' : 'Balance due'}: <span className="font-bold">{details.oldRemaining} {direction === 'rtl' ? '←' : '→'} {details.newRemaining} {t('members.egp')}</span></p>
+ )}
  </div>
  )}
 
@@ -1917,7 +1984,9 @@ export default function ReceiptsPage() {
  <SalesStaffSelector
  value={editFormData.salesStaffId}
  onChange={(sid) => setEditFormData({ ...editFormData, salesStaffId: sid })}
- locked={!hasPermission('canEditMembers') ? { reason: tr('محتاج صلاحية canEditMembers', 'Requires canEditMembers permission') } : undefined}
+ locked={!hasPermission('canEditMembers') ? { reason: tr('محتاج صلاحية canEditMembers', 'Requires canEditMembers permission') }
+ : ownSales && editFormData.originalSalesStaffId ? { reason: tr('تغيير السيلز للأدمن أو مسؤول السيلز بس', 'Only an admin or sales manager can change this') } : undefined}
+ onlyStaff={ownSales ? { id: ownSales, name: user?.name || '' } : null}
  />
  <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
  {tr('تغيير موظف السيلز هيتحدّث على سجل العضو على طول.', 'Changing the sales staff updates the member record immediately.')}

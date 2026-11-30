@@ -1,6 +1,7 @@
 // app/api/pt/sessions/attendance/route.ts - تسجيل حضور PT باستخدام Barcode
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../../lib/prisma'
+import { coachNamesFor } from '../../../../../lib/coachNames'
 import { requirePermission } from '../../../../../lib/auth'
 import { activatePendingPTIfNeeded } from '../../../../../lib/ptPendingRenewal'
 import { isPaymentLocked, paymentLockMessage } from '../../../../../lib/sessionPaymentLimit'
@@ -57,7 +58,12 @@ export async function POST(request: Request) {
 
     // التحقق من أن الكوتش هو المسؤول عن هذا الاشتراك
     if (user.role === 'COACH') {
-      const isMyClient = pt.coachUserId === user.userId || pt.coachName === user.name
+      //  نفس قاعدة قايمة عملاء الكوتش: بالحساب، أو باسم الموظف المربوط بيه
+      const coachStaff = await prisma.staff.findFirst({ where: { user: { id: user.userId } }, select: { name: true } })
+      const isMyClient =
+        pt.coachUserId === user.userId ||
+        pt.coachName === user.name ||
+        (await coachNamesFor(coachStaff?.name)).includes(pt.coachName)
       if (!isMyClient) {
         return NextResponse.json(
           { error: 'ليس لديك صلاحية تسجيل حضور لهذا العميل. هذا العميل مع كوتش آخر.' },

@@ -3,6 +3,7 @@
 //  صفحة إدارة السيلز (بالرابط المباشر) — بتستخدم نفس لوحة التوزيع المشتركة اللي في تاب
 //  «إدارة السيلز» جوّه المتابعات. اتشالت من السايد بار، بس الرابط لسه شغّال.
 import { usePermissions } from '../../hooks/usePermissions'
+import { ownSalesId } from '../../lib/ownSales'
 import { useLanguage } from '../../contexts/LanguageContext'
 import PermissionDenied from '../../components/PermissionDenied'
 import { LoadingScreen } from '../../components/Spinner'
@@ -13,7 +14,7 @@ export default function SalesManagementPage() {
   const { locale } = useLanguage()
   const ar = locale === 'ar'
 
-  const canAccess = isAdmin || user?.role === 'MANAGER' || permissions?.canManageSales === true || permissions?.canEditMembers === true
+  const canAccess = isAdmin || user?.role === 'MANAGER' || permissions?.canManageSales === true || (permissions?.canEditMembers === true && !ownSalesId(user, false))
 
   if (permLoading) return <LoadingScreen fullScreen message={ar ? 'جاري التحميل...' : 'Loading...'} />
   if (!canAccess) {

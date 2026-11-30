@@ -4,6 +4,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { verifyAuth } from '../../../../lib/auth'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { REP_CHANGE_ERROR } from '../../../../lib/ownSales'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +19,7 @@ async function requireSalesManager(request: Request) {
     || (user as any).permissions?.canManageSales === true
     || (user as any).permissions?.canEditMembers === true
   if (!allowed) return { error: 'ليس لديك صلاحية إدارة السيلز', status: 403 as const, user: null }
+  if (role !== 'MANAGER' && await getOwnSalesId(user)) return { error: REP_CHANGE_ERROR, status: 403 as const, user: null }
   return { error: null, status: 200 as const, user }
 }
 

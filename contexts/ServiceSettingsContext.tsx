@@ -26,6 +26,7 @@ interface ServiceSettings {
   ptCommissionAmount: number
   ptFreezeEnabled: boolean
   ptUpgradeEnabled: boolean
+  moreUpgradeEnabled: boolean
   moreCommissionEnabled: boolean
   moreCommissionAmount: number
   nutritionReferralEnabled: boolean
@@ -79,6 +80,7 @@ function parseSettings(data: any): ServiceSettings {
     ptCommissionAmount: data.ptCommissionAmount ?? 50,
     ptFreezeEnabled: data.ptFreezeEnabled ?? false,
     ptUpgradeEnabled: data.ptUpgradeEnabled ?? false,
+    moreUpgradeEnabled: data.moreUpgradeEnabled ?? false,
     moreCommissionEnabled: data.moreCommissionEnabled ?? true,
     moreCommissionAmount: data.moreCommissionAmount ?? 50,
     nutritionReferralEnabled: data.nutritionReferralEnabled ?? false,
@@ -167,6 +169,7 @@ function getDefaultSettings(): ServiceSettings {
     ptCommissionAmount: 50,
     ptFreezeEnabled: false,
     ptUpgradeEnabled: false,
+    moreUpgradeEnabled: false,
     moreCommissionEnabled: true,
     moreCommissionAmount: 50,
     nutritionReferralEnabled: false,

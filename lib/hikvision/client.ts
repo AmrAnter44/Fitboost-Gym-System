@@ -415,6 +415,84 @@ export async function uploadFace(
   if (isFailure(again)) throw faceError(what, again)
 }
 
+// ─────────────────────────────── فحص صورة قبل ما تتحفظ
+//
+//  مفيش طلب «افحص الصورة» مضمون على كل الموديلات، فبنسأل الجهاز نفسه: بنرفع الصورة
+//  لمستخدم مؤقت وبنمسحه على طول. المستخدم ده **مالوش صلاحية على أي باب** (من غير
+//  doorRight/RightPlan) وفترته منتهية — فحتى لو المسح فشل مايفتحش باب.
+//  الرقم ثابت: لو فضل من فحص وقع، الفحص اللي بعده بيمسحه الأول.
+
+const PROBE_EMPLOYEE_NO = '999999999'
+
+export interface FaceCheck {
+  /** unknown = الجهاز ماردش أو رده مش عن جودة الصورة — مش رفض */
+  verdict: 'ok' | 'rejected' | 'unknown'
+  message?: string
+}
+
+/** الرد ده عن الصورة نفسها، ولا مشكلة تانية في الجهاز؟ */
+export function classifyFaceFailure(raw: string): FaceCheck['verdict'] {
+  //  الوش متسجّل لحد تاني = الجهاز شاف الوش فعلاً
+  if (/AlreadyExist|duplicate/i.test(raw) && !/NotExist/i.test(raw)) return 'ok'
+  //  سعة / مستخدم / مكتبة / صيغة / الجهاز مشغول — مش عيب في الصورة
+  if (/NotExist|full|capacity|maxNum|exceed.*num|FDID|faceLib|FDLib|notSupport|invalidOperation|methodNotAllowed|busy/i.test(raw)) return 'unknown'
+  if (/model|noFace|detect|pupil|blur|quality|score|angle|occlu|picture|subpic|image|resolution|size|large/i.test(raw)) return 'rejected'
+  return 'unknown'
+}
+
+//  فحصين في نفس الوقت على نفس الجهاز هيستخدموا نفس المستخدم المؤقت — فبيستنوا بعض
+const probeQueue = new Map<string, Promise<unknown>>()
+
+export function checkFace(conn: GateConnection, jpeg: Buffer): Promise<FaceCheck> {
+  const key = `${conn.host}:${conn.port}`
+  const run = (probeQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => probeFace(conn, jpeg))
+  probeQueue.set(key, run)
+  return run
+}
+
+async function probeFace(conn: GateConnection, jpeg: Buffer): Promise<FaceCheck> {
+  const cleanup = async () => {
+    await deleteFace(conn, PROBE_EMPLOYEE_NO).catch(() => {})
+    await deleteUser(conn, PROBE_EMPLOYEE_NO)
+  }
+  const createUser = () =>
+    request(conn, 'POST', '/ISAPI/AccessControl/UserInfo/Record?format=json', JSON.stringify({
+      UserInfo: {
+        employeeNo: PROBE_EMPLOYEE_NO,
+        name: 'photo check',
+        userType: 'normal',
+        Valid: { enable: true, beginTime: '2020-01-01T00:00:00', endTime: '2020-01-02T00:00:00' },
+      },
+    }), 8000)
+
+  let mayExist = false
+  try {
+    mayExist = true
+    let created = await createUser()
+    if (isFailure(created) && /AlreadyExist/i.test(rawFailure(created))) {
+      await cleanup()
+      created = await createUser()
+    }
+    if (isFailure(created)) return { verdict: 'unknown', message: describeFailure(created) }
+
+    const res = await postFace(conn, 'POST', '/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', PROBE_EMPLOYEE_NO, jpeg, DEFAULT_FDID)
+    if (!isFailure(res)) return { verdict: 'ok' }
+    const raw = rawFailure(res)
+    const verdict = classifyFaceFailure(raw)
+    return verdict === 'ok' ? { verdict } : { verdict, message: verdict === 'rejected' ? faceHint(raw) : describeFailure(res) }
+  } catch (e) {
+    const code = e instanceof HikvisionError ? e.code : 'unknown'
+    //  الجهاز مقفول → مفيش حاجة اتعملت عليه تتمسح
+    if (code === 'offline' || code === 'auth') mayExist = false
+    const text: Record<string, string> = { offline: 'البوابة مش متوصّلة', timeout: 'البوابة ماردتش', auth: 'كلمة سر البوابة غلط' }
+    return { verdict: 'unknown', message: text[code] ?? 'حصل خطأ في الاتصال بالبوابة' }
+  } finally {
+    if (mayExist) {
+      await cleanup().catch(e => console.error('[gates] مسح مستخدم فحص الصورة فشل (هيتمسح في الفحص الجاي):', (e as Error)?.message))
+    }
+  }
+}
+
 // ─────────────────────────────── التقاط وش من كاميرا الجهاز
 
 export interface MultipartPart {

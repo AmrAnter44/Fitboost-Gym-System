@@ -95,7 +95,7 @@ async function updateSettings(request: Request) {
       'freeNutritionSessionPrice', 'freePhysioSessionPrice',
       'freeGroupClassSessionPrice',
       'ptCommissionEnabled', 'ptCommissionAmount',
-      'ptFreezeEnabled', 'ptUpgradeEnabled',
+      'ptFreezeEnabled', 'ptUpgradeEnabled', 'moreUpgradeEnabled',
       'nutritionReferralEnabled', 'nutritionReferralPercentage',
       'physioReferralEnabled', 'physioReferralPercentage',
       'remainingEnabled',

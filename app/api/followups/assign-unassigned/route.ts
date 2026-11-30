@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { requirePermission } from '../../../../lib/auth'
+import { getOwnSalesId } from '../../../../lib/salesRep'
+import { REP_CHANGE_ERROR } from '../../../../lib/ownSales'
+import { movedMembersRows } from '../../../../lib/movedMembers'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +18,10 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(request: Request) {
   try {
-    await requirePermission(request, 'canEditMembers')
+    const user = await requirePermission(request, 'canEditMembers')
+    if (await getOwnSalesId(user)) {
+      return NextResponse.json({ error: REP_CHANGE_ERROR }, { status: 403 })
+    }
 
     const { mode, staffId, types } = await request.json()
 
@@ -42,6 +48,8 @@ export async function POST(request: Request) {
 
     let assignedMembers = 0
     let assignedFollowUps = 0
+    //  📊 الأعضاء اللي اتوزعوا في العملية دي — بنرجّع بياناتهم للإكسيل
+    let movedIds: string[] = []
     let assignedDayUse = 0
     let assignedInvitations = 0
 
@@ -53,9 +61,10 @@ export async function POST(request: Request) {
         orderBy: { createdAt: 'asc' }
       })
 
+      movedIds = unassigned.map(m => m.id)
       if (mode === 'single') {
         const result = await prisma.member.updateMany({
-          where: { salesStaffId: null },
+          where: { id: { in: movedIds }, salesStaffId: null },
           data: { salesStaffId: staffId }
         })
         assignedMembers = result.count
@@ -289,7 +298,10 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({ assignedMembers, assignedFollowUps, assignedDayUse, assignedInvitations })
+    return NextResponse.json({
+      assignedMembers, assignedFollowUps, assignedDayUse, assignedInvitations,
+      movedMembers: await movedMembersRows(movedIds),
+    })
   } catch (error: any) {
     if (error.message === 'Unauthorized' || error.message?.includes('Forbidden')) {
       return NextResponse.json({ error: 'غير مصرح' }, { status: 403 })

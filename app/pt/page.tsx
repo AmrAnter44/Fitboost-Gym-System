@@ -14,6 +14,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import PaymentMethodSelector from '../../components/Paymentmethodselector'
 import type { PaymentMethod } from '../../lib/paymentHelpers'
 import { fetchPTSessions, fetchCoaches } from '../../lib/api/pt'
+import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn'
 import { useServiceSettings } from '../../contexts/ServiceSettingsContext'
 import { useDebounce } from '../../hooks/useDebounce'
 import { matchesArabicQuery, digitsOnly } from '../../lib/arabicSearch'
@@ -21,6 +22,7 @@ import LoadingSkeleton from '../../components/LoadingSkeleton'
 import PTRenewalForm from '../../components/PTRenewalForm'
 import PTFreezeForm from '../../components/PTFreezeForm'
 import PTUpgradeForm from '../../components/PTUpgradeForm'
+import { isDueDatePassed } from '../../lib/ptDueDate'
 import { LoadingScreen } from '../../components/Spinner'
 import { createWhatsAppUrl } from '@/lib/whatsappHelper'
 import type { MessageTemplate } from '../followups/MessageTemplateManager'
@@ -54,6 +56,7 @@ interface PTSession {
   pricePerSession: number
   ptCommissionAmount?: number
   remainingAmount?: number
+  remainingDueDate?: string | null //  📅 ميعاد دفع الباقي
   //  🔒 حد الحصص لحد دفع الباقي — قيمة sessionsRemaining اللي عندها القفل يبدأ
   unpaidSessionsLockAt?: number | null
   startDate: string | null
@@ -72,6 +75,7 @@ interface PTSession {
     expiryDate?: string | null
     coachName?: string | null
     remainingAmount?: number | null
+    remainingDueDate?: string | null
   } | null
 }
 
@@ -147,7 +151,7 @@ function PTPageContent() {
   const [editingSession, setEditingSession] = useState<PTSession | null>(null)
   //  🔁 مودال التجديد المعلّق (تعديل تفاصيله + دفع باقيه)
   const [pendingEditSession, setPendingEditSession] = useState<PTSession | null>(null)
-  const [pendingForm, setPendingForm] = useState({ sessions: '', pricePerSession: '', startDate: '', expiryDate: '', coachName: '', remainingAmount: '' })
+  const [pendingForm, setPendingForm] = useState({ sessions: '', pricePerSession: '', startDate: '', expiryDate: '', coachName: '', remainingAmount: '', remainingDueDate: '' })
   const [pendingPayAmount, setPendingPayAmount] = useState<number>(0)
   const [pendingPayMethod, setPendingPayMethod] = useState<string>('cash')
   const [pendingSaving, setPendingSaving] = useState(false)
@@ -174,6 +178,20 @@ function PTPageContent() {
 
   // فلاتر إضافية
   const [filterCoach, setFilterCoach] = useState('')
+
+  //  🔄 لما ترجع للصفحة (مثلاً بعد تغيير اسم كوتش من تاب الموظفين) القايمة والفلتر يتحدّثوا
+  useRefreshOnReturn(() => {
+    for (const key of ['pt-sessions', 'coaches', 'active-staff-names']) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }, !permissionsLoading && hasPermission('canViewPT'))
+
+  //  الكوتش المختار في الفلتر اسمه اتغيّر؟ نرجّع الفلتر لـ «كل الكوتشات» بدل قايمة فاضية
+  useEffect(() => {
+    if (filterCoach && sessions.length > 0 && !sessions.some(s => (s.coachName || '').trim() === filterCoach)) {
+      setFilterCoach('')
+    }
+  }, [sessions, filterCoach])
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'expiring' | 'expired'>('all')
   const [filterSessions, setFilterSessions] = useState<'all' | 'low' | 'zero'>('all')
   const [filterType, setFilterType] = useState<'all' | 'regular' | 'dayuse'>('all')
@@ -217,6 +235,7 @@ function PTPageContent() {
     coachName: string
     totalPrice: number
     remainingAmount: number
+    remainingDueDate: string //  📅 ميعاد دفع الباقي (اختياري)
     sessionsLimitUntilPaid: string //  🔒 حد الحصص لحد دفع الباقي (فاضي = من غير حد)
     startDate: string
     expiryDate: string
@@ -233,6 +252,7 @@ function PTPageContent() {
     coachName: '',
     totalPrice: 0,
     remainingAmount: 0,
+    remainingDueDate: '',
     sessionsLimitUntilPaid: '',
     startDate: formatDateYMD(new Date()),
     expiryDate: '',
@@ -399,6 +419,7 @@ function PTPageContent() {
       coachName: '',
       totalPrice: 0,
       remainingAmount: 0,
+      remainingDueDate: '',
       sessionsLimitUntilPaid: '',
       startDate: formatDateYMD(new Date()),
       expiryDate: '',
@@ -449,6 +470,7 @@ function PTPageContent() {
       coachName: session.coachName,
       totalPrice: totalPrice,
       remainingAmount: session.remainingAmount || 0,
+      remainingDueDate: session.remainingDueDate ? formatDateYMD(session.remainingDueDate) : '',
       //  اشتراك مقفول (0) بيتعرض فاضي — عشان "0" معناها "من غير حد" وكانت هتفك القفل
       sessionsLimitUntilPaid: sessionsLeftBeforePayment(session) ? String(sessionsLeftBeforePayment(session)) : '',
       startDate: session.startDate ? formatDateYMD(session.startDate) : '',
@@ -778,6 +800,7 @@ function PTPageContent() {
       expiryDate: p.expiryDate ? String(p.expiryDate).slice(0, 10) : '',
       coachName: p.coachName || '',
       remainingAmount: p.remainingAmount != null ? String(p.remainingAmount) : '',
+      remainingDueDate: p.remainingDueDate ? formatDateYMD(p.remainingDueDate) : '',
     })
     setPendingPayAmount(Number(p.remainingAmount) || 0)
     setPendingPayMethod('cash')
@@ -798,6 +821,7 @@ function PTPageContent() {
           startDate: pendingForm.startDate || null,
           expiryDate: pendingForm.expiryDate || null,
           coachName: pendingForm.coachName || undefined,
+          remainingDueDate: pendingForm.remainingDueDate || null,
         }),
       })
       const data = await res.json()
@@ -926,7 +950,7 @@ function PTPageContent() {
       (!!session.memberNumber && digitsOnly(session.memberNumber) === idDigits)
 
     // فلتر المدرب
-    const matchesCoach = filterCoach === '' || session.coachName === filterCoach
+    const matchesCoach = filterCoach === '' || (session.coachName || '').trim() === filterCoach
 
     // فلتر الحالة
     let matchesStatus = true
@@ -1369,6 +1393,22 @@ function PTPageContent() {
                 </div>
               )}
 
+              {/*  📅 ميعاد دفع الباقي — بيظهر بس لو فيه باقي */}
+              {!isDayUse && formData.remainingAmount > 0 && (
+                <div>
+                  <label htmlFor="pt-due-date" className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                    {locale === 'ar' ? 'ميعاد دفع الباقي' : 'Remaining due date'}
+                  </label>
+                  <input
+                    id="pt-due-date"
+                    type="date"
+                    value={formData.remainingDueDate}
+                    onChange={(e) => setFormData({ ...formData, remainingDueDate: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg bg-orange-50 dark:bg-orange-900/50 border-orange-300 dark:border-orange-600 dark:text-white"
+                  />
+                </div>
+              )}
+
               {/*  🔒 حد الحصص لحد دفع الباقي — بيظهر بس لو فيه باقي */}
               {!isDayUse && formData.remainingAmount > 0 && (
                 <div>
@@ -1724,7 +1764,7 @@ function PTPageContent() {
             >
               <option value="">{t('pt.allCoaches')}</option>
               {/*  الموظف الغير نشط أو الممسوح مايظهرش هنا */}
-              {(Array.from(new Set(sessions.map(s => s.coachName).filter((name): name is string => !!name && (!activeStaffNames || activeStaffNames.includes(name.trim()))))) as string[]).sort().map(coach => (
+              {(Array.from(new Set(sessions.map(s => (s.coachName || '').trim()).filter((name): name is string => !!name && (!activeStaffNames || activeStaffNames.includes(name.trim()))))) as string[]).sort().map(coach => (
                 <option key={coach} value={coach}>{coach}</option>
               ))}
             </select>
@@ -1931,6 +1971,18 @@ function PTPageContent() {
                       </div>
                     </div>
 
+                    {/*  📅 ميعاد دفع الباقي */}
+                    {(session.remainingAmount || 0) > 0 && session.remainingDueDate && (
+                      <div data-pt-due className={`rounded-lg px-2 py-1 text-center text-[11px] font-bold border ${
+                        isDueDatePassed(session.remainingDueDate)
+                          ? 'bg-red-50 dark:bg-red-900/30 border-red-200 dark:border-red-700 text-red-700 dark:text-red-300'
+                          : 'bg-orange-50 dark:bg-orange-900/30 border-orange-200 dark:border-orange-700 text-orange-700 dark:text-orange-300'
+                      }`}>
+                        {locale === 'ar' ? 'ميعاد دفع الباقي' : 'Remaining due'}: <span className="font-mono">{formatDateYMD(session.remainingDueDate)}</span>
+                        {isDueDatePassed(session.remainingDueDate) && (locale === 'ar' ? ' (متأخر)' : ' (overdue)')}
+                      </div>
+                    )}
+
                     {/*  🔒 حد الحصص لحد دفع الباقي */}
                     {sessionsLeftBeforePayment(session) !== null && (
                       isPaymentLocked(session) ? (
@@ -2081,6 +2133,12 @@ function PTPageContent() {
                 <label className="block text-xs font-bold mb-1 dark:text-gray-200">{locale === 'ar' ? 'تاريخ الانتهاء' : 'Expiry date'}</label>
                 <input type="date" value={pendingForm.expiryDate} onChange={(e) => setPendingForm(f => ({ ...f, expiryDate: e.target.value }))} className="w-full px-2 py-1.5 border rounded text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
               </div>
+              {(Number(pendingForm.remainingAmount) || 0) > 0 && (
+                <div className="col-span-2">
+                  <label htmlFor="pt-pending-due" className="block text-xs font-bold mb-1 dark:text-gray-200">{locale === 'ar' ? 'ميعاد دفع الباقي' : 'Remaining due date'}</label>
+                  <input id="pt-pending-due" type="date" value={pendingForm.remainingDueDate} onChange={(e) => setPendingForm(f => ({ ...f, remainingDueDate: e.target.value }))} className="w-full px-2 py-1.5 border rounded text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+                </div>
+              )}
               {/*  إجمالي سعر الباقة = عدد الحصص × سعر الحصة */}
               <div className="col-span-2 flex items-center justify-between rounded-lg bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-200 dark:ring-primary-800 px-3 py-2">
                 <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{locale === 'ar' ? 'إجمالي الباقة' : 'Package total'}</span>

@@ -18,6 +18,8 @@ import { useToast } from '../../contexts/ToastContext'
 import { useServiceSettings } from '../../contexts/ServiceSettingsContext'
 import { fetchStaff } from '../../lib/api/staff'
 import { compressImage } from '../../lib/imageCompress'
+import ImageUpload from '../../components/ImageUpload'
+import StaffGatePhotoModal from '../../components/StaffGatePhotoModal'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -74,6 +76,7 @@ interface Staff {
   shiftStartTime?: string
   shiftEndTime?: string
   isActive: boolean
+  profileImage?: string | null
   createdAt: string
   expenses?: Expense[]
   attendance?: Attendance[]
@@ -193,7 +196,19 @@ export default function StaffPage() {
     // Per-day times when shift is variable: { Sunday: {start, end}, Monday: {...}, ... }
     dailyShiftTimes: {} as Record<string, { start: string; end: string }>,
     coachTarget: 0, //  التارجت الشهري للكوتش (بالجنيه)
+    profileImage: '', //  📷 صورة الموظف — بتترفع للبوابة
   })
+
+  //  🚪 خانة صورة الموظف بتظهر بس لو فيه بوابة مفعّلة
+  const [gatesOn, setGatesOn] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false) //  الصورة بتترفع/بتتفحص على البوابة
+  const [gatePhotoStaff, setGatePhotoStaff] = useState<Staff | null>(null)
+  useEffect(() => {
+    fetch('/api/gates/available')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => setGatesOn(!!d?.success && (d.gates?.length ?? 0) > 0))
+      .catch(() => {})
+  }, [])
 
   // توليد رقم عشوائي من 9 أرقام للموظف
   const [randomStaffCode, setRandomStaffCode] = useState('')
@@ -448,6 +463,7 @@ const handleSelfieCapture = async (file: File) => {
       shiftEndTime: '',
       dailyShiftTimes: {},
       coachTarget: 0,
+      profileImage: '',
     })
     setShowOtherPosition(false)
     setEditingStaff(null)
@@ -499,6 +515,7 @@ const handleSelfieCapture = async (file: File) => {
       shiftEndTime,
       dailyShiftTimes,
       coachTarget: (staffMember as any).coachTarget || 0,
+      profileImage: staffMember.profileImage || '',
     })
     setShowOtherPosition(false)
     setEditingStaff(staffMember)
@@ -1051,6 +1068,19 @@ const handleSelfieCapture = async (file: File) => {
             </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {/* 📷 صورة الموظف — بتترفع للبوابة عشان يدخل بوشه */}
+            {gatesOn && (
+              <div data-staff-photo>
+                <ImageUpload
+                  key={editingStaff?.id || 'new'}
+                  gateCapture
+                  onBusyChange={setPhotoBusy}
+                  label={locale === 'ar' ? 'صورة الموظف (للبوابة)' : 'Staff photo (for the gate)'}
+                  currentImage={formData.profileImage || null}
+                  onImageChange={(imageUrl) => setFormData(prev => ({ ...prev, profileImage: imageUrl || '' }))}
+                />
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* رقم الموظف */}
               <div>
@@ -1418,7 +1448,7 @@ const handleSelfieCapture = async (file: File) => {
             <div className="flex gap-2 pt-2">
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || photoBusy}
                 className="flex-1 inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-primary-contrast font-bold py-2.5 rounded-lg transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900 disabled:opacity-60 disabled:cursor-not-allowed text-sm"
               >
                 {submitting ? (
@@ -1632,6 +1662,17 @@ const handleSelfieCapture = async (file: File) => {
 
                   {/* Action Buttons */}
                   <div className="grid grid-cols-2 gap-2 pt-1">
+                    {/* 📷 صورة البوابة على طول — بس لو فيه بوابة مفعّلة */}
+                    {gatesOn && hasPermission('canEditStaff') && (
+                      <button
+                        type="button"
+                        data-gate-photo-btn
+                        onClick={() => setGatePhotoStaff(staffMember)}
+                        className="col-span-2 inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg text-sm font-bold transition-colors duration-200"
+                      >
+                        <span>📷 {locale === 'ar' ? (staffMember.profileImage ? 'تغيير صورة البوابة' : 'صورة البوابة') : (staffMember.profileImage ? 'Change gate photo' : 'Gate photo')}</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => handleEdit(staffMember)}
                       className="inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-primary-contrast py-2 rounded-lg text-sm font-bold transition-colors duration-200"
@@ -1713,6 +1754,15 @@ const handleSelfieCapture = async (file: File) => {
         }}
         onCapture={handleSelfieCapture}
       />
+
+      {/* 📷 صورة الموظف على البوابة على طول */}
+      {gatePhotoStaff && (
+        <StaffGatePhotoModal
+          staff={gatePhotoStaff}
+          onClose={() => setGatePhotoStaff(null)}
+          onSaved={() => refetchStaff()}
+        />
+      )}
 
       {/* إعدادات الرواتب — منقولة من صفحة الإعدادات */}
       {showPayrollSettings && (

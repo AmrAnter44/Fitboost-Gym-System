@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
+import { coachNamesFor } from '../../../../lib/coachNames'
 import { verifyAuth } from '../../../../lib/auth'
 
 export const dynamic = 'force-dynamic'
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
       : await prisma.staff.findFirst({ where: { user: { id: user.userId } } })
 
     const whereClause = coachStaff
-      ? { OR: [{ coachUserId: user.userId }, { coachName: coachStaff.name }] }
+      ? { OR: [{ coachUserId: user.userId }, { coachName: { in: await coachNamesFor(coachStaff.name) } }] }
       : { coachUserId: user.userId }
 
     const moreSubscriptions = await prisma.more.findMany({

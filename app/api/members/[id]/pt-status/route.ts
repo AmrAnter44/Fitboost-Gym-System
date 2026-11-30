@@ -47,6 +47,7 @@ export async function GET(
         sessionsPurchased: true,
         sessionsRemaining: true,
         remainingAmount: true,
+        remainingDueDate: true, //  📅 ميعاد دفع الباقي
         unpaidSessionsLockAt: true, //  🔒 حد الحصص لحد دفع الباقي
         startDate: true,
         expiryDate: true,

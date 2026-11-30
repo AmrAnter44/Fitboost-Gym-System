@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
 import { requirePermission } from '../../../lib/auth'
+import { getOwnSalesId } from '../../../lib/salesRep'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../lib/auditLog'
 
 // GET - جلب جميع الزوار مع فلترة وبحث
@@ -116,7 +117,9 @@ export async function POST(request: Request) {
     const user = await requirePermission(request, 'canViewVisitors')
 
     const body = await request.json()
-    const { name, phone, notes, source, interestedIn, salesStaffId, referrerMemberNumber, gender } = body
+    const { name, phone, notes, source, interestedIn, referrerMemberNumber, gender } = body
+    //  🧑‍💼 السيلز العادي بيضيف الزائر لنفسه بس، مهما اتبعت
+    const salesStaffId: string | null = (await getOwnSalesId(user)) || body.salesStaffId || null
     //  🚻 الجندر عمود جديد — بنحدّثه بـ raw SQL بعد الإنشاء (الـ Prisma client ممكن يكون outdated)
     const normalizedGender = (gender === 'male' || gender === 'female') ? gender : null
 

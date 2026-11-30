@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import ExcelJS from 'exceljs'
 import { useLanguage } from '../../contexts/LanguageContext'
-import { normalizePaymentMethod, isMultiPayment } from '../../lib/paymentHelpers'
+import { normalizePaymentMethod, isMultiPayment, formatReceiptPaymentMethod } from '../../lib/paymentHelpers'
 import { PRIMARY_COLOR, THEME_COLORS } from '@/lib/theme/colors'
 import { getReceiptTypeTranslationKey, isFloorReceipt, isPTReceipt, isNutritionReceipt, isPhysiotherapyReceipt, isMoreReceipt } from '../../lib/translateReceiptType'
 import { countsAsRevenue } from '../../lib/revenueFilters'
@@ -132,6 +132,7 @@ interface DailyData {
   remainingAmount: number  // الفلوس الباقية
   remainingInstapay: number // الفلوس الباقية - إنستاباي
   remainingWallet: number   // الفلوس الباقية - محفظة
+  remainingPT: number       // 🏋️ باقي الـ PT (منفصل عن باقي الاشتراكات)
   staffLoans: { [key: string]: number }
   receipts: any[]
   expensesList: any[]
@@ -183,6 +184,7 @@ export default function ClosingPage() {
     remainingAmount: 0,      // الفلوس الباقية
     remainingInstapay: 0,    // الفلوس الباقية - إنستاباي
     remainingWallet: 0,      // الفلوس الباقية - محفظة
+    remainingPT: 0,          // 🏋️ باقي الـ PT
     totalPayments: 0,
     totalRevenue: 0,
     netProfit: 0
@@ -277,6 +279,13 @@ export default function ClosingPage() {
       const paymentsByMember: Record<string, Array<{ amount: number; date: number }>> = {}
       const paymentsByPT: Record<string, Array<{ amount: number; date: number }>> = {}
       activeReceipts.forEach((r: any) => {
+        //  🏋️ دفع باقي البي تي بيتسجّل بنوع «دفع باقي برايفت» مش Payment — بيطرح من باقي البي تي بس
+        if (r.type === 'دفع باقي برايفت' && r.ptNumber) {
+          const key = String(r.ptNumber)
+          if (!paymentsByPT[key]) paymentsByPT[key] = []
+          paymentsByPT[key].push({ amount: r.amount || 0, date: new Date(r.createdAt).getTime() })
+          return
+        }
         if (r.type !== 'Payment') return
         const ts = new Date(r.createdAt).getTime()
         if (r.memberId) {
@@ -323,7 +332,8 @@ export default function ClosingPage() {
       const computeActualRemaining = (receipt: any, originalRemaining: number): number => {
         if (originalRemaining <= 0) return 0
         const recTs = new Date(receipt.createdAt).getTime()
-        const memberId = receipt.memberId as string | null
+        //  إيصال PT: الباقي بيتحسب على رقم البي تي بس (حتى لو الإيصال عليه memberId)
+        const memberId = (isPTReceipt(receipt.type) && receipt.ptNumber) ? null : (receipt.memberId as string | null)
         const ptNumber = receipt.ptNumber as number | null
 
         // نلاقي الـ timestamp بتاع الاشتراك اللي بعد ده مباشرة (لو في) عشان نحدد نهاية النافذة
@@ -356,7 +366,7 @@ export default function ClosingPage() {
         expenses: 0, expensesCash: 0, expensesInstapay: 0, expensesWallet: 0,
         expenseDetails: '',
         visa: 0, instapay: 0, cash: 0, wallet: 0, points: 0,
-        remainingAmount: 0, remainingInstapay: 0, remainingWallet: 0,
+        remainingAmount: 0, remainingInstapay: 0, remainingWallet: 0, remainingPT: 0,
         staffLoans: {}, receipts: [], expensesList: []
       })
 
@@ -389,6 +399,10 @@ export default function ClosingPage() {
         if (isPTReceipt(receipt.type)) {
           // PT يشمل: اشتراكات جديدة، تجديدات، ودفع الباقي
           dailyMap[date].pt += receipt.amount
+          //  🏋️ باقي الـ PT — عمود لوحده (دفع الباقي نفسه مالوش باقي)
+          if (remainingAmountInReceipt > 0 && receipt.type !== 'دفع باقي برايفت') {
+            dailyMap[date].remainingPT += remainingAmountInReceipt
+          }
         } else if (isNutritionReceipt(receipt.type)) {
           dailyMap[date].nutrition += receipt.amount
         } else if (isPhysiotherapyReceipt(receipt.type)) {
@@ -524,6 +538,7 @@ export default function ClosingPage() {
         acc.remainingAmount += day.remainingAmount        // الفلوس الباقية
         acc.remainingInstapay += day.remainingInstapay    // الفلوس الباقية - إنستاباي
         acc.remainingWallet += day.remainingWallet        // الفلوس الباقية - محفظة
+        acc.remainingPT += day.remainingPT                // 🏋️ باقي الـ PT
         return acc
       }, {
         floor: 0,
@@ -544,6 +559,7 @@ export default function ClosingPage() {
         remainingAmount: 0,      // الفلوس الباقية
         remainingInstapay: 0,    // الفلوس الباقية - إنستاباي
         remainingWallet: 0,      // الفلوس الباقية - محفظة
+        remainingPT: 0,          // 🏋️ باقي الـ PT
         totalPayments: 0,
         totalRevenue: 0,
         netProfit: 0
@@ -683,8 +699,9 @@ export default function ClosingPage() {
       const headerRow = mainSheet.addRow([
         t('closing.table.date'),
         t('closing.table.floor'),
-        direction === 'rtl' ? 'الفلوس الباقية' : 'Remaining',
+        direction === 'rtl' ? 'باقي الاشتراكات' : 'Subscriptions remaining',
         t('closing.table.pt'),
+        direction === 'rtl' ? 'باقي PT' : 'PT remaining',
         ...(nutritionEnabled ? [direction === 'rtl' ? 'تغذية' : 'Nutrition'] : []),
         ...(physiotherapyEnabled ? [direction === 'rtl' ? 'علاج طبيعي' : 'Physiotherapy'] : []),
         ...(moreEnabled ? [direction === 'rtl' ? 'المزيد' : 'More'] : []),
@@ -722,6 +739,7 @@ export default function ClosingPage() {
           day.floor > 0 ? day.floor : 0,
           day.remainingAmount > 0 ? day.remainingAmount : 0,
           day.pt > 0 ? day.pt : 0,
+          day.remainingPT > 0 ? day.remainingPT : 0,
           ...(nutritionEnabled ? [day.nutrition > 0 ? day.nutrition : 0] : []),
           ...(physiotherapyEnabled ? [day.physiotherapy > 0 ? day.physiotherapy : 0] : []),
           ...(moreEnabled ? [day.more > 0 ? day.more : 0] : []),
@@ -766,6 +784,7 @@ export default function ClosingPage() {
         totals.floor,
         totals.remainingAmount,
         totals.pt,
+        totals.remainingPT,
         ...(nutritionEnabled ? [totals.nutrition] : []),
         ...(physiotherapyEnabled ? [totals.physiotherapy] : []),
         ...(moreEnabled ? [totals.more] : []),
@@ -886,7 +905,7 @@ export default function ClosingPage() {
               receipt.receiptNumber,
               t(getReceiptTypeTranslationKey(receipt.type) as any),
               receipt.amount,
-              receipt.paymentMethod === 'visa' ? t('closing.paymentMethods.visa') : receipt.paymentMethod === 'instapay' ? t('closing.paymentMethods.instapay') : receipt.paymentMethod === 'wallet' ? t('closing.paymentMethods.wallet') : receipt.paymentMethod === 'points' ? t('closing.paymentMethods.points') : t('closing.paymentMethods.cash'),
+              formatReceiptPaymentMethod(receipt.paymentMethod, receipt.amount, direction === 'rtl' ? 'ar' : 'en'),
               detailsText
             ])
             row.alignment = { horizontal: direction === 'rtl' ? 'right' : 'left', vertical: 'middle' }
@@ -2030,8 +2049,9 @@ export default function ClosingPage() {
                 <tr>
                   <th className="px-3 py-3 text-center font-bold">{t('closing.table.date')}</th>
                   <th className="px-3 py-3 text-center font-bold">{t('closing.table.floor')}</th>
-                  <th className="px-3 py-3 text-center font-bold">{direction === 'rtl' ? 'الفلوس الباقية' : 'Remaining'}</th>
+                  <th className="px-3 py-3 text-center font-bold">{direction === 'rtl' ? 'باقي الاشتراكات' : 'Subs remaining'}</th>
                   <th className="px-3 py-3 text-center font-bold">{t('closing.table.pt')}</th>
+                  <th className="px-3 py-3 text-center font-bold">{direction === 'rtl' ? 'باقي PT' : 'PT remaining'}</th>
                   {nutritionEnabled && <th className="px-3 py-3 text-center font-bold">{direction === 'rtl' ? 'تغذية' : 'Nutrition'}</th>}
                   {physiotherapyEnabled && <th className="px-3 py-3 text-center font-bold">{direction === 'rtl' ? 'علاج طبيعي' : 'Physio'}</th>}
                   {moreEnabled && <th className="px-3 py-3 text-center font-bold text-violet-700 dark:text-violet-300">{direction === 'rtl' ? 'المزيد' : 'More'}</th>}
@@ -2070,6 +2090,9 @@ export default function ClosingPage() {
                       </td>
                       <td className="px-3 py-3 text-start font-bold text-green-700 dark:text-green-400">
                         {day.pt > 0 ? day.pt.toFixed(0) : '-'}
+                      </td>
+                      <td className="px-3 py-3 text-start font-bold text-red-700 dark:text-red-400">
+                        {day.remainingPT > 0 ? day.remainingPT.toFixed(0) : '-'}
                       </td>
                       {nutritionEnabled && <td className="px-3 py-3 text-start font-bold text-lime-700 dark:text-lime-400">
                         {day.nutrition > 0 ? day.nutrition.toFixed(0) : '-'}
@@ -2128,7 +2151,7 @@ export default function ClosingPage() {
                     {/* تفاصيل اليوم */}
                     {expandedDay === day.date && (
                       <tr className="bg-primary-50/40 dark:bg-primary-900/20 no-print">
-                        <td colSpan={(staffList?.length || 0) + 17} className="p-4">
+                        <td colSpan={(staffList?.length || 0) + 18} className="p-4">
                           <div className="space-y-4">
                             {/* الإيصالات */}
                             {day.receipts.length > 0 && (
@@ -2276,6 +2299,9 @@ export default function ClosingPage() {
                   <td className="px-3 py-3 text-start text-green-700 dark:text-green-400 text-lg">
                     {totals.pt.toFixed(0)}
                   </td>
+                  <td className="px-3 py-3 text-start text-red-700 dark:text-red-400 text-lg">
+                    {totals.remainingPT.toFixed(0)}
+                  </td>
                   {nutritionEnabled && <td className="px-3 py-3 text-start text-lime-700 dark:text-lime-400 text-lg">
                     {totals.nutrition.toFixed(0)}
                   </td>}
@@ -2331,7 +2357,7 @@ export default function ClosingPage() {
                   <td colSpan={8} className="px-3 py-3 text-center text-lg text-gray-900 dark:text-gray-100">
                     {t('closing.stats.netProfit')}
                   </td>
-                  <td colSpan={(staffList?.length || 0) + 9} className="px-3 py-3 text-start text-2xl text-green-700 dark:text-green-400">
+                  <td colSpan={(staffList?.length || 0) + 10} className="px-3 py-3 text-start text-2xl text-green-700 dark:text-green-400">
                     {totals.netProfit.toFixed(0)} {t('closing.currency')}
                   </td>
                 </tr>
@@ -2342,7 +2368,7 @@ export default function ClosingPage() {
                   <td colSpan={8} className="px-3 py-3 text-center text-base text-gray-900 dark:text-gray-100">
                     {direction === 'rtl' ? 'صافي الانستا باي (بعد مصاريف الانستا باي) 📱' : 'Net InstaPay (after InstaPay expenses) 📱'}
                   </td>
-                  <td colSpan={(staffList?.length || 0) + 9} className="px-3 py-3 text-start text-amber-700 dark:text-amber-400">
+                  <td colSpan={(staffList?.length || 0) + 10} className="px-3 py-3 text-start text-amber-700 dark:text-amber-400">
                     <span className="text-xl">{(totals.instapay - totals.expensesInstapay).toFixed(0)} {t('closing.currency')}</span>
                     <span className="text-xs text-gray-500 dark:text-gray-400 mx-2">
                       = {totals.instapay.toFixed(0)} − {totals.expensesInstapay.toFixed(0)}

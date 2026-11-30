@@ -132,6 +132,7 @@ model PT {
   qrCode            String?     @unique
   qrCodeImage       String?
   remainingAmount   Int?
+  remainingDueDate  DateTime?  // 📅 ميعاد دفع الباقي
   unpaidSessionsLockAt Int?  // 🔒 حد الحصص لحد دفع الباقي: لو عليه باقي والحصص الباقية وصلت للرقم ده (أو أقل) → تسجيل الحصص يتقفل
   //  🔁 تجديد مؤجّل: باقة جديدة متدفوعة بس معلّقة لحد ما الحصص الحالية تخلص، وقتها تتفعّل تلقائي.
   //  JSON فيه { sessions, pricePerSession, startDate, expiryDate, coachName, subscriptionDays }
@@ -377,6 +378,7 @@ model Staff {
   shiftStartTime String?     // ساعة بداية الشيفت (e.g., "09:00")
   shiftEndTime   String?     // ساعة نهاية الشيفت (e.g., "17:00")
   isActive     Boolean        @default(true)
+  profileImage String?        // 📷 صورة الموظف — بتترفع للبوابات (وش) لو البوابة متفعّلة
   joinedDate   DateTime?      // تاريخ الانضمام — يُستخدم لحساب الراتب الـ pro-rated في الشهر الأول
   terminatedAt DateTime?      // تاريخ إنهاء الخدمة
   salesTarget          Float?   @default(0)   // التارجت الشهري بالجنيه لموظف السيلز
@@ -1248,6 +1250,8 @@ model SystemSettings {
   ptFreezeEnabled             Boolean  @default(false)  // تفعيل تجميد اشتراك الـ PT
   ptUpgradeEnabled            Boolean  @default(false)  // تفعيل ترقية باقة الـ PT
 
+  moreUpgradeEnabled          Boolean  @default(false)  // تفعيل ترقية باقة المزيد
+
   // إعدادات عمولة More
   moreCommissionEnabled       Boolean  @default(true)   // تفعيل/تعطيل عمولة المدرب لخدمة مزيد
   moreCommissionAmount        Float    @default(50)     // مبلغ العمولة (جنيه)
@@ -1718,7 +1722,9 @@ model GateMemberSync {
   id         String    @id @default(cuid())
   gateId     String
   memberId   String
-  employeeNo String                                  // = Member.memberNumber
+  employeeNo String                                  // = Member.memberNumber — أو كود الموظف من 9 أرقام (100000000 + رقمه)
+  //  ⚠️ memberId هنا ممكن يبقى id موظف (Staff) مش عضو — الموظفين بيتسجّلوا في نفس الجدول
+  //  عشان سعة الجهاز وزرار «امسح البوابة» يحسبوهم. الـ id (cuid) مابيتكررش بين الجدولين.
   isAllowed  Boolean                                 // آخر حالة اتبعتت فعلاً للجهاز
   validUntil DateTime?                               // آخر Valid.endTime اتبعت
   syncedAt   DateTime  @default(now())

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { hasAnyPermission } from '../../../../lib/routeGuard'
+import { hasAnyPermission, canSeeAllSalesCommissions } from '../../../../lib/routeGuard'
 import { prisma } from '../../../../lib/prisma'
 import { verifyAuth } from '../../../../lib/auth'
 import { isPTReceipt } from '../../../../lib/translateReceiptType'
@@ -372,6 +372,25 @@ export async function GET(request: Request) {
           position: s.position,
           leadsCount: s.leadsCount,
         })),
+      })
+    }
+
+    // 💰 العمولات والتحصيل: الإدارة ومسؤول السيلز يشوفوا الكل، والسيلز صفّه هو بس.
+    //    الباقي (زي الريسبشن) ياخد اللي محتاجه لاقتراح الأقل ضغطًا: الاسم والأعداد من غير فلوس.
+    if (!canSeeAllSalesCommissions(user)) {
+      return NextResponse.json({
+        staff: result.map((s: any) =>
+          user.isSales && user.staffId && s.staffId === user.staffId
+            ? s
+            : {
+                staffId: s.staffId,
+                name: s.name,
+                staffCode: s.staffCode,
+                position: s.position,
+                leadsCount: s.leadsCount,
+                membersCount: s.membersCount,
+              }
+        ),
       })
     }
 
