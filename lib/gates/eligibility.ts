@@ -50,7 +50,17 @@ const REASON_AR: Record<DenyReason, string> = {
   outOfAllowedHours: 'خارج ساعات الدخول المسموحة 🕐',
 }
 
-export const denyReasonText = (r: DenyReason) => REASON_AR[r]
+//  أسباب بتتسجّل في أحداث البوابة بس (مش من قاعدة الاستحقاق)
+const EVENT_REASON_AR: Record<string, string> = {
+  deviceRefused: 'البوابة رفضت الدخول',
+  unknownMember: 'الرقم مش معروف في السيستم',
+  staff: 'موظف',
+  unparsed: 'حدث من غير رقم عضو',
+  error: 'حصل خطأ في تسجيل الحدث',
+}
+
+export const denyReasonText = (r: DenyReason | string): string | undefined =>
+  REASON_AR[r as DenyReason] ?? EVENT_REASON_AR[r]
 
 const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/
 const toMinutes = (hhmm: string) => {
@@ -97,8 +107,8 @@ export function evaluateEligibility(m: EligibilityInput, now: Date = new Date())
  * الصلاحية اللي هتتبعت للجهاز.
  *
  * الجهاز بيعرف يتحقق من **مدى زمني** بس — مابيعرفش حاجة عن التجميد ولا
- * الحظر ولا رصيد الدخلات. فأي سبب رفض غير انتهاء المدة بيتحوّل لـ
- * `enabled: false`، والجهاز يرفضه من غير ما يفهم السبب.
+ * الحظر ولا رصيد الدخلات. فأي سبب رفض بيرجع `enabled: false`، والمزامنة
+ * بتبعته للجهاز كمدة قديمة خلصت (lib/gates/sync.ts) فالجهاز يرفضه.
  *
  * ساعات الدخول مش داخلة في القرار ده: هي بتتغيّر كل ساعة، ومش هنعيد
  * مزامنة الجهاز كل ساعة. الجهاز هيسمح والسيستم هيسجّل الحدث ويسيب

@@ -425,18 +425,15 @@ export default function HomePage() {
   const StatCard = ({ label, value, sub, icon, trend }: StatCardProps) => (
     <div className="h-full bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-5">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{label}</div>
-          <div className="flex items-center gap-2 mt-1">
-            <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">{value}</div>
-            {trend}
-          </div>
-          {sub && <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">{sub}</div>}
-        </div>
+        <div className="min-w-0 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{label}</div>
         <div className="w-10 h-10 rounded-lg bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 flex items-center justify-center shrink-0">
           {icon}
         </div>
       </div>
+      {/* الرقم والنسبة تحت الأيقونة بعرض الكارت — عشان مايدخلوش عليها لما الكارت يضيق */}
+      <div className="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{value}</div>
+      {sub && <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">{sub}</div>}
+      {trend && <div className="mt-2 empty:hidden">{trend}</div>}
     </div>
   )
 
@@ -727,13 +724,14 @@ export default function HomePage() {
               label={locale === 'ar' ? 'الراش تايم' : 'Rush hour'}
               value={rushHour ? (() => {
                 //  مختصر عشان ميطلعش برّه الكارت: «10 – 11 م» (ص/م مرة واحدة لو الساعتين في نفس الفترة)
+                //  المسافة الثابتة بتخليه ينزل سطر بعد الشرطة بس، فالساعة ماتتفصلش عن ص/م
                 const h1 = rushHour.hour, h2 = (rushHour.hour + 1) % 24
                 const num = (h: number) => String(h % 12 || 12)
                 const per = (h: number) => (h < 12 ? (locale === 'ar' ? 'ص' : 'AM') : (locale === 'ar' ? 'م' : 'PM'))
                 const text = per(h1) === per(h2)
-                  ? `${num(h1)} – ${num(h2)} ${per(h1)}`
-                  : `${num(h1)} ${per(h1)} – ${num(h2)} ${per(h2)}`
-                return <span data-rush-hour className="whitespace-nowrap" dir={locale === 'ar' ? 'rtl' : 'ltr'}>{text}</span>
+                  ? `${num(h1)}\u00A0– ${num(h2)}\u00A0${per(h1)}`
+                  : `${num(h1)}\u00A0${per(h1)}\u00A0– ${num(h2)}\u00A0${per(h2)}`
+                return <span data-rush-hour dir={locale === 'ar' ? 'rtl' : 'ltr'}>{text}</span>
               })() : '—'}
               sub={rushHour
                 ? (locale === 'ar' ? `آخر 30 يوم · ${rushHour.pct}%` : `Last 30 days · ${rushHour.pct}%`)

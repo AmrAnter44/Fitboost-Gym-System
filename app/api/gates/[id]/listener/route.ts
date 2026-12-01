@@ -8,14 +8,17 @@ import { requireOwner, gateErrorResponse } from '@/lib/gates/api'
 import { toConnection, type GateRow } from '@/lib/gates/sync'
 import { getEventSecret } from '@/lib/gates/secrets'
 import { getListeners, configureListener, testListener } from '@/lib/hikvision/client'
+import { localIPv4s } from '@/lib/gates/network'
+import { getPullStatus } from '@/lib/gates/pull'
 
 export const dynamic = 'force-dynamic'
 
 const eventPath = () => `/api/gates/event/${getEventSecret()}`
 
 //  آخر سكان وصل — أي حدث (حتى المرفوض)، عشان نعرف إن الربط شغّال
-async function lastScan() {
+async function lastScan(gateId: string) {
   const ev = await prisma.gateEvent.findFirst({
+    where: { OR: [{ gateId }, { gateId: null }] },
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true, eventTime: true, allowed: true, reason: true, memberId: true, employeeNo: true },
   })
@@ -31,16 +34,24 @@ export async function GET(request: Request, { params }: { params: { id: string }
     if (!gate) return NextResponse.json({ success: false, error: 'البوابة مش موجودة' }, { status: 404 })
 
     const path = eventPath()
-    let device: { linked: boolean; slots: { id: string; ipAddress: string; portNo: number; ours: boolean }[] } | null = null
+    let device: { linked: boolean; addressChanged: boolean; slots: { id: string; ipAddress: string; portNo: number; ours: boolean }[] } | null = null
     let deviceError: string | null = null
     try {
       const { slots } = await getListeners(toConnection(gate as GateRow))
       const list = slots.map(s => ({ id: s.id, ipAddress: s.ipAddress, portNo: s.portNo, ours: s.url === path }))
-      device = { linked: list.some(s => s.ours), slots: list }
+      //  المسار بتاعنا لوحده مش كفاية: لو عنوان الكمبيوتر اتغيّر، الأحداث بتروح للعنوان القديم
+      const ips = localIPv4s()
+      const ours = list.filter(s => s.ours)
+      const linked = ours.some(s => ips.includes(s.ipAddress))
+      device = { linked, addressChanged: ours.length > 0 && !linked, slots: list }
     } catch (e) {
       deviceError = e instanceof Error ? e.message : String(e)
     }
-    return NextResponse.json({ success: true, device, deviceError, lastScan: await lastScan() })
+    const pull = getPullStatus(gate.id)
+    return NextResponse.json({
+      success: true, device, deviceError, lastScan: await lastScan(gate.id),
+      pull: pull && { okAt: pull.okAt, error: pull.error, clockOffsetMs: pull.clockOffsetMs, relinkedAt: pull.relinkedAt },
+    })
   } catch (e) {
     return gateErrorResponse(e)
   }

@@ -205,7 +205,6 @@ function userPayload(conn: GateConnection, u: {
   name: string
   beginTime: string
   endTime: string
-  enabled: boolean
 }) {
   return JSON.stringify({
     UserInfo: {
@@ -213,7 +212,9 @@ function userPayload(conn: GateConnection, u: {
       name: u.name,
       userType: 'normal',
       Valid: {
-        enable: u.enabled,
+        //  ⚠️ دايمًا true: الحقل ده بيشغّل «فحص المدة» نفسه. false ممكن معناها «من غير حد
+        //  للمدة» (يدخل دايمًا) مش «ممنوع» — الممنوع بيتبعت بمدة قديمة خلصت (lib/gates/sync.ts)
+        enable: true,
         beginTime: u.beginTime,
         endTime: u.endTime,
       },
@@ -267,7 +268,76 @@ export async function deleteUser(conn: GateConnection, employeeNo: string): Prom
       },
     })
   )
+  //  مش موجود على الجهاز أصلاً = المطلوب حصل
+  if (isFailure(res) && /NotExist/i.test(rawFailure(res))) return
   assertOk(res, `مسح العضو ${employeeNo}`)
+}
+
+// ═══════════════════════════════════════════════════ سجل الدخول المتخزّن على الجهاز
+
+/** ساعة الجهاز زي ما هو كاتبها (2026-12-01T18:30:00+02:00). */
+export async function getDeviceTime(conn: GateConnection): Promise<{ localTime: string }> {
+  const res = await request(conn, 'GET', '/ISAPI/System/time', undefined, 8000)
+  assertOk(res, 'قراءة ساعة الجهاز')
+  return { localTime: /<localTime>([^<]+)</i.exec(res.body)?.[1]?.trim() ?? '' }
+}
+
+export interface DeviceEvent {
+  employeeNo: string | null
+  time: string | null
+  major: number | null
+  minor: number | null
+  raw: string
+}
+
+/** وقت بصيغة الجهاز وبمنطقته الزمنية (أو منطقة السيستم لو الجهاز مش كاتبها). */
+function isoInZone(d: Date, zone: string | null): string {
+  const m = /^([+-])(\d{2}):(\d{2})$/.exec(zone ?? '')
+  const minutes = m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : -d.getTimezoneOffset()
+  const sign = minutes < 0 ? '-' : '+'
+  const p = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0')
+  return new Date(d.getTime() + minutes * 60_000).toISOString().slice(0, 19) + `${sign}${p(minutes / 60)}:${p(minutes % 60)}`
+}
+
+/** صفحة من سجل الدخول (AcsEvent). minor: 0 = كل الأكواد — فيه فيرموير مابيستخدمش 75 للوش. */
+export async function searchEvents(
+  conn: GateConnection,
+  q: { searchId: string; position: number; pageSize: number; from: Date; to: Date; zone: string | null }
+): Promise<{ events: DeviceEvent[]; more: boolean }> {
+  const res = await request(conn, 'POST', '/ISAPI/AccessControl/AcsEvent?format=json', JSON.stringify({
+    AcsEventCond: {
+      searchID: q.searchId,
+      searchResultPosition: q.position,
+      maxResults: q.pageSize,
+      major: 5,
+      minor: 0,
+      startTime: isoInZone(q.from, q.zone),
+      endTime: isoInZone(q.to, q.zone),
+    },
+  }), 15_000)
+  assertOk(res, 'قراءة سجل الدخول من الجهاز')
+
+  let data: any
+  try {
+    data = JSON.parse(res.body)?.AcsEvent
+  } catch { /* تحت */ }
+  if (!data) throw new HikvisionError('الجهاز رجّع سجل دخول بصيغة مش مفهومة', res.status, res.body.slice(0, 500), 'device')
+
+  const num = (v: unknown) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+  const list: any[] = Array.isArray(data.InfoList) ? data.InfoList : []
+  return {
+    more: /MORE/i.test(String(data.responseStatusStrg ?? '')),
+    events: list.map(i => {
+      const no = String(i?.employeeNoString ?? i?.employeeNo ?? '').trim()
+      return {
+        employeeNo: no && no !== '0' ? no : null,
+        time: i?.time ? String(i.time) : null,
+        major: num(i?.major),
+        minor: num(i?.minor),
+        raw: JSON.stringify(i).slice(0, 2000),
+      }
+    }),
+  }
 }
 
 async function doorCommand(conn: GateConnection, cmd: 'open' | 'close'): Promise<void> {

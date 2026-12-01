@@ -47,6 +47,69 @@ async function removeFromDevice(conn: GateConnection, employeeNo: string): Promi
   await deleteUser(conn, employeeNo)
 }
 
+/**
+ * يشيل رقم من البوابة ومعاه كل سجلاته عندنا.
+ * لو الرقم بقى لحد تاني، سجله بيتشال كمان فالمزامنة تضيفه من جديد بوشه هو — مش بوش القديم.
+ */
+async function dropNumber(gate: GateRow, employeeNo: string): Promise<void> {
+  await removeFromDevice(toConnection(gate), employeeNo)
+  await prisma.gateMemberSync.deleteMany({ where: { gateId: gate.id, employeeNo } })
+}
+
+//  رقم قديم لازم يتشال بس البوابة كانت مفصولة: بيتسجّل بالبادئة دي مكان memberId،
+//  والمزامنة بتحاول تشيله كل مرة لحد ما يتمسح.
+const REMOVED_PREFIX = 'removed:'
+
+async function queueRemoval(gateId: string, employeeNo: string, error: string): Promise<void> {
+  const memberId = REMOVED_PREFIX + employeeNo
+  await prisma.gateMemberSync.upsert({
+    where: { gateId_memberId: { gateId, memberId } },
+    create: { gateId, memberId, employeeNo, isAllowed: false, lastError: error },
+    update: { lastError: error, syncedAt: new Date() },
+  })
+}
+
+/** لو عدد كبير مالوش صاحب مرة واحدة، غالبًا الداتابيز اترجعت أو اتغيّرت — مانمسحش وشوش الناس */
+const MAX_AUTO_REMOVALS = 20
+
+/** يشيل من البوابة اللي اتمسحوا من السيستم أو رقمهم اتشال، والأرقام القديمة المستنية. */
+async function removeLeftovers(gate: GateRow): Promise<{ deleted: number; error?: string }> {
+  //  السجلات الأول وبعدها الأشخاص: عضو اتضاف في النص مايتحسبش «اتمسح»
+  const rows = await prisma.gateMemberSync.findMany({
+    where: { gateId: gate.id },
+    select: { memberId: true, employeeNo: true },
+  })
+  if (rows.length === 0) return { deleted: 0 }
+  const [members, staff] = await Promise.all([
+    prisma.member.findMany({ where: { memberNumber: { not: null } }, select: { id: true } }),
+    prisma.staff.findMany({ select: { id: true, staffCode: true } }),
+  ])
+  const known = new Set([
+    ...members.map(m => m.id),
+    ...staff.filter(s => staffEmployeeNo(s.staffCode)).map(s => s.id),
+  ])
+
+  const waiting = rows.filter(r => r.memberId.startsWith(REMOVED_PREFIX))
+  let gone = rows.filter(r => !r.memberId.startsWith(REMOVED_PREFIX) && !known.has(r.memberId))
+  let error: string | undefined
+  if (gone.length > Math.max(MAX_AUTO_REMOVALS, rows.length * 0.2)) {
+    error = `${gone.length} شخص على «${gate.name}» مش موجودين في السيستم — مااتمسحوش لوحدهم عشان العدد كبير. راجع البيانات الأول`
+    gone = []
+  }
+
+  let deleted = 0
+  for (const employeeNo of new Set([...waiting, ...gone].map(r => r.employeeNo))) {
+    try {
+      await dropNumber(gate, employeeNo)
+      deleted++
+    } catch (e) {
+      //  البوابة مش رادة — مانستناش كل واحد، هنحاول في المزامنة الجاية
+      return { deleted, error: `مسح ${employeeNo}: ${e instanceof Error ? e.message : e}` }
+    }
+  }
+  return { deleted, error }
+}
+
 /** الجهاز بياخد التاريخ بصيغة محلية من غير منطقة زمنية. */
 function toDeviceTime(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -56,6 +119,12 @@ function toDeviceTime(d: Date): string {
 //  الجهاز بيرفض تواريخ بعيدة جدًا — بنستخدم ده للاشتراك المفتوح
 const OPEN_ENDED = new Date('2037-12-31T23:59:59')
 const BEGIN_FALLBACK = new Date('2020-01-01T00:00:00')
+
+//  🔒 الممنوع بيتبعت بالمدة دي (خلصت من زمان) مع فحص المدة شغال — فالجهاز بيرفضه.
+//  قبل كده كنا بنبعت Valid.enable=false، وده ممكن يفتح له دايمًا. وعشان validUntil
+//  المتسجّلة عندهم مختلفة عن التاريخ ده، أول مزامنة بعد التحديث بتبعتهم كلهم تاني.
+const BLOCKED_BEGIN = BEGIN_FALLBACK
+const BLOCKED_END = new Date('2020-01-02T00:00:00')
 
 export interface GateRow {
   id: string
@@ -160,11 +229,23 @@ async function syncSubjectToGate(
   opts: SyncOptions = {}
 ): Promise<SyncOutcome> {
   const member = { id: subject.id, memberNumber: subject.employeeNo }
-  const existing = await prisma.gateMemberSync.findUnique({
+  let existing = await prisma.gateMemberSync.findUnique({
     where: { gateId_memberId: { gateId: gate.id, memberId: member.id } },
   })
 
-  const want = subject.want
+  //  الرقم اتغيّر → القديم لازم يتشال، وإلا هيفضل يفتح. البوابة مفصولة؟ بيستنى المزامنة الجاية
+  if (existing && existing.employeeNo !== subject.employeeNo && !opts.dryRun) {
+    const old = existing
+    try {
+      await dropNumber(gate, old.employeeNo)
+    } catch (e) {
+      await queueRemoval(gate.id, old.employeeNo, e instanceof Error ? e.message : String(e))
+      await prisma.gateMemberSync.deleteMany({ where: { id: old.id } })
+    }
+    existing = null
+  }
+
+  const want = subject.want.enabled ? subject.want : { enabled: false, endTime: BLOCKED_END }
 
   //  مش مستحق ومش متبعت قبل كده → مانعملش حاجة (توفير سعة الجهاز)
   if (!want.enabled && !existing && !(opts.force && opts.all)) {
@@ -193,15 +274,31 @@ async function syncSubjectToGate(
   const payload = {
     employeeNo: member.memberNumber,
     name: subject.name,
-    beginTime: toDeviceTime(subject.begin ?? BEGIN_FALLBACK),
+    beginTime: toDeviceTime(want.enabled ? subject.begin ?? BEGIN_FALLBACK : BLOCKED_BEGIN),
     endTime: toDeviceTime(want.endTime ?? OPEN_ENDED),
-    enabled: want.enabled,
   }
 
   const conn = toConnection(gate)
   let action: SyncOutcome['action'] = userInSync ? 'skipped' : existing ? 'modified' : 'added'
   //  مستخدم جديد فعلاً على الجهاز (مش موجود قبل كده) → محتاج صورة
   let freshlyAdded = false
+
+  //  الرقم ده كان لحد تاني ولسه مااتشالش → نشيله الأول، وإلا وش القديم هيفتح باسم الجديد
+  if (!userInSync) {
+    const other = await prisma.gateMemberSync.findFirst({
+      where: { gateId: gate.id, employeeNo: subject.employeeNo, memberId: { not: subject.id } },
+      select: { id: true },
+    })
+    if (other) {
+      try {
+        await dropNumber(gate, subject.employeeNo)
+        existing = null
+        action = 'added'
+      } catch (e) {
+        return { action: 'failed', reason: e instanceof Error ? e.message : String(e) }
+      }
+    }
+  }
 
   try {
     if (userInSync) {
@@ -295,8 +392,7 @@ export async function removeMemberFromGates(
     const gate = await prisma.gate.findUnique({ where: { id: row.gateId } })
     if (!gate) continue
     try {
-      await removeFromDevice(toConnection(gate as GateRow), row.employeeNo)
-      await prisma.gateMemberSync.delete({ where: { id: row.id } })
+      await dropNumber(gate as GateRow, row.employeeNo)
       removed++
     } catch (e) {
       errors.push(`${gate.name}: ${e instanceof Error ? e.message : String(e)}`)
@@ -356,17 +452,6 @@ export async function syncStaffToGate(
 ): Promise<SyncOutcome> {
   const employeeNo = staffEmployeeNo(staff.staffCode)
   if (!employeeNo) return { action: 'skipped', reason: 'كود الموظف مش رقم' }
-
-  //  كود الموظف اتغيّر → المستخدم القديم على الجهاز لازم يتشال، وإلا هيفضل يفتح بالكود القديم
-  if (!opts.dryRun) {
-    const old = await prisma.gateMemberSync.findUnique({
-      where: { gateId_memberId: { gateId: gate.id, memberId: staff.id } },
-    })
-    if (old && old.employeeNo !== employeeNo) {
-      try { await removeFromDevice(toConnection(gate), old.employeeNo) } catch { /* ممكن يكون مش موجود أصلاً */ }
-      await prisma.gateMemberSync.delete({ where: { id: old.id } }).catch(() => {})
-    }
-  }
 
   return syncSubjectToGate(gate, {
     id: staff.id,
@@ -584,6 +669,13 @@ async function reconcileAllInner(
     }
     p.gateName = gate.name
 
+    //  🧹 اللي اتمسحوا أو رقمهم اتغيّر والبوابة مفصولة — قبل إضافة أي حد برقمهم
+    if (!opts.dryRun) {
+      const left = await removeLeftovers(gate as GateRow)
+      r.deleted += left.deleted
+      if (left.error) r.errors.push(left.error)
+    }
+
     let streak = 0
     for (let i = 0; i < tasks.length; i++) {
       const m = { memberNumber: tasks[i].no }
@@ -630,16 +722,17 @@ async function reconcileAllInner(
         orderBy: [{ validUntil: 'asc' }, { syncedAt: 'asc' }],
         take: r.onDevice - limit,
       })
+      let freed = 0
       for (const v of victims) {
         try {
-          await removeFromDevice(toConnection(gate as GateRow), v.employeeNo)
-          await prisma.gateMemberSync.delete({ where: { id: v.id } })
-          r.deleted++
+          await dropNumber(gate as GateRow, v.employeeNo)
+          freed++
         } catch (e) {
           if (r.errors.length < 5) r.errors.push(`مسح ${v.employeeNo}: ${e instanceof Error ? e.message : e}`)
         }
       }
-      r.onDevice -= r.deleted
+      r.deleted += freed
+      r.onDevice -= freed
     }
 
     reports.push(r)

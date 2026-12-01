@@ -31,7 +31,7 @@ export default function TrendIndicator({
     <div
       role="status"
       aria-label={`${isPositive ? '+' : ''}${percentageChange}% ${isPositive ? 'increase' : 'decrease'}`}
-      className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full ${
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-xs font-bold px-2.5 py-0.5 rounded-full ${
         isPositive
           ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300'
           : 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300'
@@ -44,7 +44,7 @@ export default function TrendIndicator({
           d={isPositive ? 'M3 17l6-6 4 4 8-8M14 7h7v7' : 'M3 7l6 6 4-4 8 8M14 17h7v-7'}
         />
       </svg>
-      <span>
+      <span dir="ltr">
         {isPositive ? '+' : ''}{percentageChange}%
       </span>
       {showLabel && (

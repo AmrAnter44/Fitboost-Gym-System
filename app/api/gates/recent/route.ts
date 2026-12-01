@@ -26,6 +26,8 @@ export async function GET(request: Request) {
     const events = await prisma.gateEvent.findMany({
       where: {
         createdAt: { gt: isNaN(since.getTime()) ? new Date(Date.now() - 120_000) : since },
+        //  دخول قديم اتسحب متأخر مايطلّعش تنبيه
+        eventTime: { gt: new Date(Date.now() - 10 * 60_000) },
         ...(deniedOnly ? { allowed: false } : {}),
       },
       orderBy: { createdAt: 'desc' },

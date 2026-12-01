@@ -755,6 +755,11 @@ function migrateDatabase(dbPath) {
       `);
     }
 
+    // 🔄 سحب سجل الدخول من البوابة وصل لحد فين
+    if (!columnExists(db, 'Gate', 'eventsCursor')) {
+      db.prepare('ALTER TABLE Gate ADD COLUMN eventsCursor DATETIME').run();
+    }
+
     if (!tableExists(db, 'GateMemberSync')) {
       db.exec(`
         CREATE TABLE IF NOT EXISTS GateMemberSync (

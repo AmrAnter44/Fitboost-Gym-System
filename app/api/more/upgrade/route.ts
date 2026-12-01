@@ -1,5 +1,5 @@
 // app/api/more/upgrade/route.ts
-// ⬆️ ترقية باقة المزيد — نفس فكرة ترقية الـ PT، gated بـ SystemSettings.moreUpgradeEnabled
+// ⬆️ ترقية باقة المزيد — نفس فكرة ترقية الـ PT، بس شغالة دايمًا (من غير تفعيل من الإعدادات)
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { verifyAuth } from '../../../../lib/auth'
@@ -30,14 +30,6 @@ export async function POST(request: Request) {
     }
     if (user.role === 'COACH') {
       return NextResponse.json({ error: 'الكوتش غير مسموح له بترقية الباقات' }, { status: 403 })
-    }
-
-    const settings = await prisma.systemSettings.findUnique({
-      where: { id: 'singleton' },
-      select: { moreUpgradeEnabled: true },
-    })
-    if (!settings?.moreUpgradeEnabled) {
-      return NextResponse.json({ error: 'ترقية باقات المزيد غير مفعّلة في الإعدادات' }, { status: 403 })
     }
 
     const body = await request.json()

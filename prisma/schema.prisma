@@ -1250,7 +1250,7 @@ model SystemSettings {
   ptFreezeEnabled             Boolean  @default(false)  // تفعيل تجميد اشتراك الـ PT
   ptUpgradeEnabled            Boolean  @default(false)  // تفعيل ترقية باقة الـ PT
 
-  moreUpgradeEnabled          Boolean  @default(false)  // تفعيل ترقية باقة المزيد
+  moreUpgradeEnabled          Boolean  @default(false)  // مش مستخدم: ترقية المزيد شغالة دايمًا (العمود سايبينه عشان الداتابيز القديمة)
 
   // إعدادات عمولة More
   moreCommissionEnabled       Boolean  @default(true)   // تفعيل/تعطيل عمولة المدرب لخدمة مزيد
@@ -1710,6 +1710,7 @@ model Gate {
   capacity       Int       @default(1500)            // سعة الأوشاش — من الداتاشيت
   isEnabled      Boolean   @default(true)
   lastSeenAt     DateTime?                           // آخر مرة رد فيها
+  eventsCursor   DateTime?                           // سحب سجل الدخول وصل لحد فين (بساعة الجهاز)
   lastError      String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt

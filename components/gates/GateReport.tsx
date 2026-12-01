@@ -185,7 +185,9 @@ export default function GateReport() {
                     )}
                   </td>
                   <td className="py-2">
-                    {e.allowed ? (
+                    {e.allowed && e.reason && e.reason !== 'ok' && e.reason !== 'staff' ? (
+                      <span className="text-red-600 dark:text-red-400 font-semibold">{tr('دخل رغم إن: ', 'Entered despite: ')}{e.reasonText || e.reason}</span>
+                    ) : e.allowed ? (
                       <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{tr('دخل', 'Entered')}</span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-400">{e.reasonText || e.reason || tr('مرفوض', 'Denied')}</span>

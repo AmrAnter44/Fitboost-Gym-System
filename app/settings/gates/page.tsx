@@ -544,7 +544,9 @@ export default function GatesPage() {
         </div>
 
         {/* ── تعليمات ربط الجهاز ── */}
-        {gates.length > 0 && <GateListenerSetup eventSecret={eventSecret} gateHost={gates[0]?.host} gateId={gates[0]?.id} />}
+        {gates.map(g => (
+          <GateListenerSetup key={g.id} eventSecret={eventSecret} gateHost={g.host} gateId={g.id} gateName={gates.length > 1 ? g.name : undefined} />
+        ))}
 
         {/* ── التقرير ── */}
         <GateReport />

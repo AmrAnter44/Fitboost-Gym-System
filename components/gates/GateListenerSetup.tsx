@@ -17,6 +17,15 @@ interface Props {
   eventSecret: string;
   gateHost?: string;
   gateId?: string;
+  /** بيظهر لو فيه أكتر من بوابة */
+  gateName?: string;
+}
+
+interface PullInfo {
+  okAt: number | null;
+  error: string | null;
+  clockOffsetMs: number | null;
+  relinkedAt: number | null;
 }
 
 interface LastScan {
@@ -30,10 +39,12 @@ interface LastScan {
 /** أول تلات خانات من الـ IPv4 — للمقارنة بشبكة الجهاز */
 const subnet = (ip: string) => ip.split('.').slice(0, 3).join('.');
 
-export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Props) {
+export default function GateListenerSetup({ eventSecret, gateHost, gateId, gateName }: Props) {
   const { tr, locale } = useLanguage();
   //  🔗 الربط التلقائي (ISAPI httpHosts) + آخر سكان وصل للسيستم
   const [linked, setLinked] = useState<boolean | null>(null);
+  const [addressChanged, setAddressChanged] = useState(false);
+  const [pull, setPull] = useState<PullInfo | null>(null);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [lastScan, setLastScan] = useState<LastScan | null>(null);
   const [linking, setLinking] = useState(false);
@@ -46,6 +57,8 @@ export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Pro
       const d = await res.json();
       if (!d.success) return;
       setLinked(d.device ? !!d.device.linked : null);
+      setAddressChanged(!!d.device?.addressChanged);
+      setPull(d.pull || null);
       setDeviceError(d.deviceError || null);
       setLastScan(d.lastScan || null);
     } catch { /* نسيب الحالة زي ما هي */ }
@@ -128,7 +141,7 @@ export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Pro
 
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 sm:p-6">
-      <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-1">{tr('ربط الجهاز بالسيستم', 'Connect the device to the system')}</h2>
+      <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-1">{tr('ربط الجهاز بالسيستم', 'Connect the device to the system')}{gateName ? ` — ${gateName}` : ''}</h2>
       <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
         {tr('عشان الحضور يتسجّل لوحده، لازم تقول للجهاز يبعت الأحداث على العنوان ده.', 'For attendance to be logged automatically, configure the device to send events to this address.')}
       </p>
@@ -181,6 +194,8 @@ export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Pro
               <span className="text-gray-900 dark:text-gray-100">
                 {linked
                   ? tr('الجهاز مربوط بالسيستم', 'Device is linked')
+                  : addressChanged
+                    ? tr('عنوان الكمبيوتر اتغيّر — دوس أعد الربط', 'Computer address changed — press Re-link')
                   : linked === false
                     ? tr('الجهاز مش مربوط لسه', 'Device not linked yet')
                     : tr('حالة الربط مش معروفة', 'Link status unknown')}
@@ -191,7 +206,7 @@ export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Pro
               disabled={linking || !picked}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50"
             >
-              {linking ? tr('جارٍ الربط...', 'Linking...') : linked ? tr('أعد الربط', 'Re-link') : tr('اربط الجهاز تلقائي', 'Link automatically')}
+              {linking ? tr('جارٍ الربط...', 'Linking...') : linked || addressChanged ? tr('أعد الربط', 'Re-link') : tr('اربط الجهاز تلقائي', 'Link automatically')}
             </button>
           </div>
           {deviceError && linked === null && (
@@ -200,6 +215,33 @@ export default function GateListenerSetup({ eventSecret, gateHost, gateId }: Pro
           {linkResult && (
             <p className={`text-sm ${linkResult.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{linkResult.text}</p>
           )}
+          {/* 🔄 السحب كل دقيقة — بيسجّل الحضور حتى لو الربط اللي فوق واقف */}
+          <div data-gate-pull className="rounded-lg bg-gray-50 dark:bg-gray-900/40 px-3 py-2.5 text-sm space-y-1">
+            <div>
+              <span className="text-gray-500 dark:text-gray-400">{tr('سحب الدخول من البوابة: ', 'Pulling entries from the gate: ')}</span>
+              {!pull ? (
+                <span className="text-gray-500 dark:text-gray-400">{tr('لسه مابدأش — استنى دقيقة', 'not started yet — wait a minute')}</span>
+              ) : pull.error ? (
+                <span className="text-red-600 dark:text-red-400 font-semibold">{tr('مش شغال: ', 'not working: ')}{pull.error}</span>
+              ) : (
+                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                  {tr('شغال', 'working')}
+                  {pull.okAt && ` · ${new Date(pull.okAt).toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US', { hour: 'numeric', minute: '2-digit' })}`}
+                </span>
+              )}
+            </div>
+            {!!pull?.clockOffsetMs && (
+              <p data-gate-clock className="text-amber-700 dark:text-amber-400">
+                {tr(
+                  `ساعة البوابة ${pull.clockOffsetMs > 0 ? 'متأخرة' : 'سابقة'} ${Math.round(Math.abs(pull.clockOffsetMs) / 60000)} دقيقة. وقت الحضور بيتصحّح لوحده، بس اظبط ساعة الجهاز عشان مواعيد انتهاء الاشتراك تبقى صح.`,
+                  `The gate clock is ${Math.round(Math.abs(pull.clockOffsetMs) / 60000)} minutes ${pull.clockOffsetMs > 0 ? 'behind' : 'ahead'}. Attendance times are corrected automatically, but fix the clock so expiry times are right.`
+                )}
+              </p>
+            )}
+            {pull?.relinkedAt && (
+              <p className="text-gray-600 dark:text-gray-400">{tr('عنوان الكمبيوتر كان اتغيّر، والسيستم حدّثه على البوابة.', 'The computer address had changed and was updated on the gate.')}</p>
+            )}
+          </div>
           <div className="rounded-lg bg-gray-50 dark:bg-gray-900/40 px-3 py-2.5 text-sm">
             <span className="text-gray-500 dark:text-gray-400">{tr('آخر سكان وصل للسيستم: ', 'Last scan received: ')}</span>
             {lastScan ? (

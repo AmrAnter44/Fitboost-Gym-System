@@ -109,5 +109,17 @@ export async function register() {
     }
     setTimeout(gatesTick, 90_000)
     setInterval(gatesTick, 15 * 60 * 1000)
+
+    //  🔄 سحب سجل الدخول كل دقيقة — الحضور مايضيعش لو البوابة ماقدرتش تبعت
+    const gatesPullTick = async () => {
+      try {
+        const { pullAllGates } = await import('./lib/gates/pull')
+        await pullAllGates()
+      } catch (err: any) {
+        console.error('[gates] pull error:', err?.message || err)
+      }
+    }
+    setTimeout(gatesPullTick, 20_000)
+    setInterval(gatesPullTick, 60_000)
   }
 }

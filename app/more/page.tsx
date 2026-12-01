@@ -1349,7 +1349,7 @@ export default function MorePage() {
                       <span>{locale === 'ar' ? 'تجديد' : 'Renew'}</span>
                     </button>
                     {/* ترقية — مش متاحة للاشتراك المنتهي (لازم يجدّد) ولا للكوتش */}
-                    {settings.moreUpgradeEnabled && user?.role !== 'COACH' && !expired && !inactive && (
+                    {user?.role !== 'COACH' && !expired && !inactive && (
                       <button
                         onClick={() => setUpgradeMore(sub)}
                         className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
