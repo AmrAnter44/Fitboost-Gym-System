@@ -143,6 +143,8 @@ export async function GET(
           freePadelSessions: true,
           freeAssessmentSessions: true,
           freeMoreSessions: true,
+          freeSaunaSessions: true,
+          freeSteamSessions: true,
         } as any
       })
     }

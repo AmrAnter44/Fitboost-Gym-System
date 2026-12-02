@@ -14,6 +14,7 @@ import { useDebounce } from '../../hooks/useDebounce'
 import { usePermissions } from '../../hooks/usePermissions'
 import { ownSalesId } from '../../lib/ownSales'
 import { displayPhone } from '../../lib/maskPhone'
+import { COUNTRIES, DEFAULT_COUNTRY, composeStoredPhone } from '../../lib/countryCodes'
 import { formatDateYMD } from '../../lib/dateFormatter'
 import { useServiceSettings } from '../../contexts/ServiceSettingsContext'
 
@@ -211,6 +212,8 @@ export default function VisitorsPage() {
     salesStaffId: '',
     referrerMemberNumber: '', // 👥 رقم العضو اللي جاب الزائر (اختياري)
   })
+  //  🌍 مفتاح الدولة لرقم الزائر — مصر افتراضي (بيتخزن زي ما هو)، غيرها بيتخزن +<مفتاح><الرقم>
+  const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY.code)
 
   // جلب موظفي السيلز واقتراح الأقل تحميلاً
   const [salesStaff, setSalesStaff] = useState<{ id: string; name: string; staffCode: string; count: number }[]>([])
@@ -323,7 +326,7 @@ export default function VisitorsPage() {
       const response = await fetch('/api/visitors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(ownSales ? { ...formData, salesStaffId: ownSales } : formData),
+        body: JSON.stringify({ ...formData, phone: composeStoredPhone(formData.phone, countryCode), ...(ownSales ? { salesStaffId: ownSales } : {}) }),
       })
 
       const data = await response.json()
@@ -331,6 +334,7 @@ export default function VisitorsPage() {
       if (response.ok) {
         const leastLoadedId = salesStaff.length > 0 ? salesStaff[0].id : ''
         setFormData({ name: '', phone: '', notes: '', source: 'walk-in', interestedIn: '', gender: '', salesStaffId: leastLoadedId, referrerMemberNumber: '' })
+        setCountryCode(DEFAULT_COUNTRY.code)
         toast.success(t('visitors.messages.addSuccess'))
 
         // تحديث جميع الصفحات المرتبطة بالزوار والمتابعات
@@ -762,16 +766,29 @@ export default function VisitorsPage() {
 
               <div>
                 <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">{t('visitors.form.phone')} *</label>
-                <input
-                  type="tel"
-                  required
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
-                  placeholder={t('visitors.form.phonePlaceholder')}
-                  pattern="^(010|011|012|015)[0-9]{8}$"
-                  title={t('visitors.form.phonePattern')}
-                />
+                <div className="flex gap-2" dir="ltr">
+                  <select
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    className="shrink-0 px-2 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 cursor-pointer"
+                    title={direction === 'rtl' ? 'كود الدولة' : 'Country code'}
+                  >
+                    {COUNTRIES.map(c => (
+                      <option key={c.code} value={c.code}>{c.flag} +{c.dial}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    required
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    className="w-full min-w-0 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+                    placeholder={countryCode === 'EG' ? t('visitors.form.phonePlaceholder') : '512345678'}
+                    pattern={countryCode === 'EG' ? '^(010|011|012|015)[0-9]{8}$' : '^0*[0-9]{6,14}$'}
+                    title={countryCode === 'EG' ? t('visitors.form.phonePattern') : (direction === 'rtl' ? 'اكتب الرقم من غير مفتاح الدولة' : 'Enter the number without the country code')}
+                    dir="ltr"
+                  />
+                </div>
               </div>
 
               <div>

@@ -70,3 +70,15 @@ export function parseStoredPhone(stored: string): { countryCode: string; nationa
   }
   return { countryCode: DEFAULT_COUNTRY.code, national: v }
 }
+
+/**
+ * رقم زائر/ليد صالح: مصري محلي (010/011/012/015 + 8 أرقام) أو دولي "+<مفتاح دولة من القائمة><6-14 رقم>"
+ * (الصيغة اللي composeStoredPhone بتطلّعها لما يختار دولة غير مصر).
+ */
+export function isValidVisitorPhone(phone: string): boolean {
+  const v = (phone || '').trim()
+  if (/^(010|011|012|015)[0-9]{8}$/.test(v)) return true
+  if (!/^\+\d+$/.test(v)) return false
+  const { countryCode, national } = parseStoredPhone(v)
+  return countryCode !== 'EG' && national.length >= 6 && national.length <= 14
+}

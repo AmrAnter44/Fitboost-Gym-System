@@ -332,6 +332,8 @@ export async function POST(request: Request) {
       freePoolSessions,
       freePadelSessions,
       freeAssessmentSessions,
+      freeSaunaSessions,
+      freeSteamSessions,
       remainingFreezeDays,
       subscriptionPrice,
       remainingAmount,
@@ -421,6 +423,8 @@ export async function POST(request: Request) {
     const cleanFreePoolSessions = parseInt((freePoolSessions || 0).toString())
     const cleanFreePadelSessions = parseInt((freePadelSessions || 0).toString())
     const cleanFreeAssessmentSessions = parseInt((freeAssessmentSessions || 0).toString())
+    const cleanFreeSaunaSessions = Math.max(0, parseInt((freeSaunaSessions || 0).toString()) || 0)
+    const cleanFreeSteamSessions = Math.max(0, parseInt((freeSteamSessions || 0).toString()) || 0)
     const cleanRemainingFreezeDays = parseInt((remainingFreezeDays || 0).toString())
     const cleanSubscriptionPrice = parseInt(subscriptionPrice.toString())
     const cleanRemainingAmount = parseInt((remainingAmount || 0).toString())
@@ -577,6 +581,8 @@ export async function POST(request: Request) {
       freePoolSessions: cleanFreePoolSessions,
       freePadelSessions: cleanFreePadelSessions,
       freeAssessmentSessions: cleanFreeAssessmentSessions,
+      freeSaunaSessions: cleanFreeSaunaSessions,
+      freeSteamSessions: cleanFreeSteamSessions,
       remainingFreezeDays: cleanRemainingFreezeDays,
       subscriptionPrice: cleanSubscriptionPrice,
       remainingAmount: cleanRemainingAmount,
@@ -1013,6 +1019,13 @@ export async function PUT(request: Request) {
     }
     if (data.freeAssessmentSessions !== undefined) {
       updateData.freeAssessmentSessions = parseInt(data.freeAssessmentSessions.toString())
+    }
+    //  🧖 ♨️ رصيد الساونا/الاستيم (تعديل يدوي أو خصم مرة من صفحة العضو/السكان)
+    if (data.freeSaunaSessions !== undefined) {
+      updateData.freeSaunaSessions = Math.max(0, parseInt(data.freeSaunaSessions.toString()) || 0)
+    }
+    if (data.freeSteamSessions !== undefined) {
+      updateData.freeSteamSessions = Math.max(0, parseInt(data.freeSteamSessions.toString()) || 0)
     }
     if (data.freeNutritionSessions !== undefined) {
       updateData.freeNutritionSessions = parseInt(data.freeNutritionSessions.toString())

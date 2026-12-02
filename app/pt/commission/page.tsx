@@ -968,7 +968,14 @@ export default function CoachCommissionPage() {
   }
 
   // فتح مودال التحصيل
-  const openPayrollModal = async (coachName: string, commission: number) => {
+  //  طريقة الحصص: للكوتش المختار نستخدم النسبة المكتوبة في الخانة (نفس الرقم الأخضر فوق)
+  const isTypedSessionCoach = (c: SessionBasedCommission) => !!selectedCoach && c.coachName === selectedCoach
+  const sessionCoachCommission = (c: SessionBasedCommission) => isTypedSessionCoach(c) ? calculatedSessionCommission : c.commission
+  const sessionCoachPercentage = (c: SessionBasedCommission) => isTypedSessionCoach(c) ? (parseFloat(customSessionPercentage) || 0) : c.percentage
+  const sessionCoachGymShare = (c: SessionBasedCommission) => c.paidSessionsValue - (sessionCoachCommission(c) - c.freeSessionsValue)
+
+  //  freeAlreadyIncluded: عمولة طريقة الحصص فيها قيمة الحصص المجانية أصلاً — مانجمعهاش تاني
+  const openPayrollModal = async (coachName: string, commission: number, freeAlreadyIncluded = false) => {
     const staff = coaches.find(c => c.name === coachName)
 
     // جلب عمولات Referral للكوتش المحدد
@@ -1002,7 +1009,7 @@ export default function CoachCommissionPage() {
 
         // إضافة قيمة الجلسات المجانية
         const freeSessionsDetails = getFreeSessionsDetails(coachName)
-        const freeSessionsValue = freeSessionsDetails.value
+        const freeSessionsValue = freeAlreadyIncluded ? 0 : freeSessionsDetails.value
 
         const totalCommission = commission + referralCommissionsTotal + freeSessionsValue
 
@@ -1031,7 +1038,7 @@ export default function CoachCommissionPage() {
       console.error('Error fetching commissions:', error)
       // في حالة فشل جلب العمولات، نستخدم عمولة الجلسات + الحصص المجانية
       const freeSessionsDetails = getFreeSessionsDetails(coachName)
-      const freeSessionsValue = freeSessionsDetails.value
+      const freeSessionsValue = freeAlreadyIncluded ? 0 : freeSessionsDetails.value
       const totalCommission = commission + freeSessionsValue
 
       setPayrollCoachName(coachName)
@@ -2190,12 +2197,12 @@ export default function CoachCommissionPage() {
                       </div>
                       <div className="text-right">
                         <p className="text-3xl font-bold text-green-600">
-                          {(coach.commission + referralCommissions.nutrition + referralCommissions.physio).toLocaleString(localeString, {
+                          {(sessionCoachCommission(coach) + referralCommissions.nutrition + referralCommissions.physio).toLocaleString(localeString, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2
                           })} {t('pt.commission.egp')}
                         </p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{t('pt.commission.commissionWithPercentage', { percentage: coach.percentage.toString() })}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{t('pt.commission.commissionWithPercentage', { percentage: sessionCoachPercentage(coach).toString() })}</p>
                       </div>
                     </div>
 
@@ -2210,7 +2217,7 @@ export default function CoachCommissionPage() {
                       <div className="bg-green-50 dark:bg-green-900/50 rounded-lg p-3 text-center">
                         <p className="text-xs text-gray-600 dark:text-gray-300 mb-1">{t('pt.commission.coachCommission')}</p>
                         <p className="text-lg font-bold text-green-700 dark:text-green-300">
-                          {(coach.commission + referralCommissions.nutrition + referralCommissions.physio).toLocaleString(localeString)} {t('pt.commission.egp')}
+                          {(sessionCoachCommission(coach) + referralCommissions.nutrition + referralCommissions.physio).toLocaleString(localeString)} {t('pt.commission.egp')}
                         </p>
                       </div>
                       {/* نصيب الجيم - للأدمن فقط */}
@@ -2218,7 +2225,7 @@ export default function CoachCommissionPage() {
                         <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
                           <p className="text-xs text-gray-600 dark:text-gray-300 mb-1">{t('pt.commission.gymShare')}</p>
                           <p className="text-lg font-bold text-gray-700 dark:text-gray-200">
-                            {coach.gymShare.toLocaleString(localeString)} {t('pt.commission.egp')}
+                            {sessionCoachGymShare(coach).toLocaleString(localeString)} {t('pt.commission.egp')}
                           </p>
                         </div>
                       )}
@@ -2259,7 +2266,7 @@ export default function CoachCommissionPage() {
                       return (
                         <div className="mt-2">
                           <button
-                            onClick={() => openPayrollModal(coach.coachName, coach.commission)}
+                            onClick={() => openPayrollModal(coach.coachName, sessionCoachCommission(coach), true)}
                             className="w-full bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white font-bold py-2 rounded-lg shadow transition-colors duration-200 flex items-center justify-center gap-2"
                           >
                             <span></span>

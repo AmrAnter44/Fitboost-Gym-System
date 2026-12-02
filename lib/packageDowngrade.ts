@@ -195,6 +195,8 @@ export function downgradedBenefits(m: any, o: any) {
     freePadelSessions: cap(m.freePadelSessions, o.freePadelSessions),
     freeAssessmentSessions: cap(m.freeAssessmentSessions, o.freeAssessmentSessions),
     freeMoreSessions: cap(m.freeMoreSessions, o.freeMoreSessions),
+    freeSaunaSessions: cap(m.freeSaunaSessions, o.freeSaunaSessions),
+    freeSteamSessions: cap(m.freeSteamSessions, o.freeSteamSessions),
     inBodyScans: cap(m.inBodyScans, o.inBodyScans),
     invitations: cap(m.invitations, o.invitations),
     remainingFreezeDays: cap(m.remainingFreezeDays, o.freezeDays),

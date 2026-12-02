@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useLanguage } from '../../../contexts/LanguageContext'
 import { LoadingScreen } from '../../../components/Spinner'
+import { useLiveRefresh } from '../../../hooks/useLiveRefresh'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -95,6 +96,9 @@ export default function CoachMyMembers() {
   useEffect(() => {
     checkAuth()
   }, [])
+
+  //  🔄 العضو اللي اتأسند للكوتش يظهر لوحده: كل 20 ثانية + فوراً لما يرجع للصفحة
+  useLiveRefresh(() => fetchMembers(), 20000, !loading)
 
   //  Esc يقفل مودال الصورة
   useEffect(() => {

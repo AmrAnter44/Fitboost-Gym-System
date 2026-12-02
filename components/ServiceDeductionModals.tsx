@@ -73,7 +73,15 @@ const warningIcon = (
   </svg>
 )
 
+const saunaSteamIcon = (
+  <svg className="w-7 h-7" {...stroke}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M15.362 5.214A8.252 8.252 0 0 1 12 21 8.25 8.25 0 0 1 6.038 7.047 8.287 8.287 0 0 0 9 9.601a8.983 8.983 0 0 1 3.361-6.867 8.21 8.21 0 0 0 3 2.48Z" />
+  </svg>
+)
+
 const serviceIconFor: Record<string, JSX.Element> = {
+  sauna: saunaSteamIcon,
+  steam: saunaSteamIcon,
   freePT: (
     <svg className="w-7 h-7" {...stroke}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" />
@@ -376,7 +384,7 @@ export function InvitationModal({ isOpen, memberName, memberId, memberSalesStaff
 
 interface SimpleServiceModalProps {
   isOpen: boolean
-  serviceType: 'freePT' | 'inBody' | 'nutrition' | 'physio' | 'groupClass'
+  serviceType: 'freePT' | 'inBody' | 'nutrition' | 'physio' | 'groupClass' | 'sauna' | 'steam'
   memberName: string
   memberId: string
   onClose: () => void
@@ -410,7 +418,9 @@ export function SimpleServiceModal({ isOpen, serviceType, memberName, memberId, 
     inBody: 'InBody',
     nutrition: t('serviceModal.freeNutritionSession'),
     physio: t('serviceModal.freePhysioSession'),
-    groupClass: t('serviceModal.freeGroupClassSession')
+    groupClass: t('serviceModal.freeGroupClassSession'),
+    sauna: tr('ساونا', 'Sauna'),
+    steam: tr('استيم', 'Steam'),
   }
 
   const handleConfirm = async () => {

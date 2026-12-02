@@ -32,6 +32,16 @@ export async function GET(request: Request) {
       ]
     })
 
+    //  🗂️ الترتيب: نوع الخدمة ← الاسم (طبيعي: «G PT 2» قبل «G PT 10»، ونفس الاسم جنب بعض) ← عدد الجلسات ← السعر
+    //  قبل كده كانت بالجلسات بس، فالأسماء كانت بتدخل في بعض في «اختار باقة جاهزة»
+    const byName = new Intl.Collator('ar', { numeric: true, sensitivity: 'base' })
+    packages.sort((a: any, b: any) =>
+      String(a.serviceType || '').localeCompare(String(b.serviceType || '')) ||
+      byName.compare(String(a.name || '').trim(), String(b.name || '').trim()) ||
+      (Number(a.sessions) || 0) - (Number(b.sessions) || 0) ||
+      (Number(a.price) || 0) - (Number(b.price) || 0)
+    )
+
     return NextResponse.json(packages)
   } catch (error: any) {
     console.error('Error fetching packages:', error)

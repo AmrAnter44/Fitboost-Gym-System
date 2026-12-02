@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     }
 
     // التحقق من نوع الخدمة
-    if (!['invitation', 'freePT', 'inBody'].includes(serviceType)) {
+    if (!['invitation', 'freePT', 'inBody', 'sauna', 'steam'].includes(serviceType)) {
       return NextResponse.json({ error: 'نوع خدمة غير صحيح' }, { status: 400 })
     }
 
@@ -71,6 +71,22 @@ export async function POST(request: Request) {
         }
         updateData = { inBodyScans: currentValue - 1 }
         break
+
+      //  🧖 ♨️ الساونا والاستيم — خصم ذرّي (مايقلّش عن صفر لو اتنين داسوا في نفس الوقت)
+      case 'sauna':
+      case 'steam': {
+        const field = serviceType === 'sauna' ? 'freeSaunaSessions' : 'freeSteamSessions'
+        serviceName = serviceType === 'sauna' ? 'ساونا' : 'استيم'
+        const r = await prisma.member.updateMany({
+          where: { id: memberId, [field]: { gt: 0 } } as any,
+          data: { [field]: { decrement: 1 } } as any,
+        })
+        if (r.count === 0) {
+          return NextResponse.json({ error: `لا يوجد رصيد ${serviceName} متبقي` }, { status: 400 })
+        }
+        const after = await prisma.member.findUnique({ where: { id: memberId } }) as any
+        return NextResponse.json({ success: true, message: `تم خصم ${serviceName} بنجاح`, newValue: after?.[field] ?? 0 })
+      }
     }
 
     // تحديث بيانات العضو

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import PaymentMethodSelector from '../components/Paymentmethodselector'
 import CoachSelector from './CoachSelector'
@@ -117,6 +117,8 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
     freePoolSessions: 0,
     freePadelSessions: 0,
     freeAssessmentSessions: 0,
+    freeSaunaSessions: 0,
+    freeSteamSessions: 0,
     remainingFreezeDays: 0,
     subscriptionPrice: 0,
     remainingAmount: 0,
@@ -250,6 +252,11 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
     }
   }, [user])
 
+  //  📍 آخر مصدر اتحط أوتوماتيك من الليد — عشان لو الرقم اتغيّر لليد تاني نحدّثه، ولو الموظف غيّره بإيده مانلمسوش
+  const autoSourceRef = useRef<string | null>(null)
+  const currentSourceRef = useRef('')
+  currentSourceRef.current = formData.source
+
   // FollowUp lookup by phone — debounced
   // لما المستخدم يكتب رقم تليفون موجود في المتابعات، نعرض اسم السيلز الموكّل
   // عشان الريسبشن يفتكر يحطه ويتأكد إنه ما يتغيّرش بالغلط.
@@ -268,6 +275,21 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
         const data = await res.json()
         if (cancelled) return
         setMatchedMember(data.member || null)
+        //  📍 مصدر الليد ديفولت — بنحطه بس لو الخانة فاضية أو لسه فيها مصدر حطيناه احنا (مانكتبش فوق اختيار الموظف)
+        if (data.visitorSource) {
+          const src = String(data.visitorSource)
+          const cur = currentSourceRef.current
+          if (!cur || cur === autoSourceRef.current) {
+            autoSourceRef.current = src
+            setFormData(prev => ({
+              ...prev,
+              source: src,
+              referralMemberNumber: src === 'friend_referral'
+                ? (prev.referralMemberNumber || data.visitorReferrerMemberNumber || '')
+                : prev.referralMemberNumber,
+            }))
+          }
+        }
         if (data.found) {
           setMatchedFollowUp({
             salesStaffId: data.salesStaffId || null,
@@ -438,6 +460,9 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
       freePoolSessions: parseInt(formData.freePoolSessions.toString()),
       freePadelSessions: parseInt(formData.freePadelSessions.toString()),
       freeAssessmentSessions: parseInt(formData.freeAssessmentSessions.toString()),
+      //  🧖 ♨️ بتتسجل بس لو الخدمة «محدودة» — غير كده مالهاش رصيد
+      freeSaunaSessions: settings.saunaEnabled && settings.saunaLimited ? (parseInt(formData.freeSaunaSessions.toString()) || 0) : 0,
+      freeSteamSessions: settings.steamEnabled && settings.steamLimited ? (parseInt(formData.freeSteamSessions.toString()) || 0) : 0,
       remainingFreezeDays: parseInt(formData.remainingFreezeDays.toString()),
       subscriptionPrice: parseInt(formData.subscriptionPrice.toString()),
       // الخصم (يظهر في الإيصال) — السعر الأصلي للباقة قبل الخصم
@@ -656,6 +681,8 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
       freePoolSessions: offer.freePoolSessions || 0,
       freePadelSessions: offer.freePadelSessions || 0,
       freeAssessmentSessions: offer.freeAssessmentSessions || 0,
+      freeSaunaSessions: offer.freeSaunaSessions || 0,
+      freeSteamSessions: offer.freeSteamSessions || 0,
       inBodyScans: offer.inBodyScans,
       invitations: offer.invitations,
       remainingFreezeDays: offer.freezeDays,

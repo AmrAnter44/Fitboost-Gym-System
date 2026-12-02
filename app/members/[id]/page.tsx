@@ -88,6 +88,8 @@ interface Member {
  freePadelSessions: number
  freeAssessmentSessions: number
  freeMoreSessions: number
+ freeSaunaSessions?: number // 🧖
+ freeSteamSessions?: number // ♨️
  freePTSessionsUsed?: number
  transferredFrom?: { id: string; name: string; memberNumber: string | null; profileImage: string | null } | null
  transferredFromAt?: string | null
@@ -429,6 +431,8 @@ export default function MemberDetailPage() {
  freePadelSessions: 0,
  freeAssessmentSessions: 0,
  freeMoreSessions: 0,
+ freeSaunaSessions: 0,
+ freeSteamSessions: 0,
  remainingFreezeDays: 0,
  remainingAmount: 0,
  remainingDueDate: '',
@@ -1280,6 +1284,43 @@ export default function MemberDetailPage() {
  })
  }
 
+ //  🧖 ♨️ خصم مرة ساونا/استيم من رصيد العضو
+ const handleUseSaunaSteam = (kind: 'sauna' | 'steam') => {
+ const field = kind === 'sauna' ? 'freeSaunaSessions' : 'freeSteamSessions'
+ const label = kind === 'sauna' ? tr('ساونا', 'Sauna') : tr('استيم', 'Steam')
+ const left = Number((member as any)?.[field]) || 0
+ if (!member || left <= 0) {
+ toast.warning(tr(`مفيش رصيد ${label} متبقي`, `No ${label} sessions left`))
+ return
+ }
+ setConfirmModal({
+ show: true,
+ title: tr(`استخدام ${label}`, `Use ${label}`),
+ message: tr(`خصم مرة ${label} من رصيد العضو؟ (المتبقي ${left})`, `Deduct one ${label} session? (${left} left)`),
+ onConfirm: async () => {
+ setConfirmModal(null)
+ setLoading(true)
+ try {
+ const response = await fetch('/api/members', {
+ method: 'PUT',
+ headers: { 'Content-Type': 'application/json' },
+ body: JSON.stringify({ id: member.id, [field]: left - 1 })
+ })
+ if (response.ok) {
+ toast.success(tr(`اتخصمت مرة ${label}`, `${label} session used`))
+ fetchMember()
+ } else {
+ toast.error(t('memberDetails.error'))
+ }
+ } catch (error) {
+ toast.error(t('memberDetails.error'))
+ } finally {
+ setLoading(false)
+ }
+ }
+ })
+ }
+
  const handleUsePadel = async () => {
  if (!member || (member.freePadelSessions ?? 0) <= 0) {
  toast.warning(t('memberDetails.noPadelSessionsRemaining'))
@@ -1702,6 +1743,8 @@ export default function MemberDetailPage() {
  freePadelSessions: parseInt(editBasicInfoData.freePadelSessions.toString()),
  freeAssessmentSessions: parseInt(editBasicInfoData.freeAssessmentSessions.toString()),
  freeMoreSessions: parseInt(editBasicInfoData.freeMoreSessions.toString()),
+ ...(settings.saunaEnabled && settings.saunaLimited ? { freeSaunaSessions: parseInt(String(editBasicInfoData.freeSaunaSessions ?? 0)) || 0 } : {}),
+ ...(settings.steamEnabled && settings.steamLimited ? { freeSteamSessions: parseInt(String(editBasicInfoData.freeSteamSessions ?? 0)) || 0 } : {}),
  remainingFreezeDays: parseInt(editBasicInfoData.remainingFreezeDays.toString()),
  //  الباقي يتبعت بس لو اتعدّل في الفورم — عشان قيمة قديمة متكتبش فوق دفعات اتعملت بعد فتح الصفحة
  ...(Number(editBasicInfoData.remainingAmount) !== Number(editBasicInfoOriginalRemaining.current)
@@ -1751,6 +1794,8 @@ export default function MemberDetailPage() {
  freePadelSessions: 0,
  freeAssessmentSessions: 0,
  freeMoreSessions: 0,
+ freeSaunaSessions: 0,
+ freeSteamSessions: 0,
  remainingFreezeDays: 0,
  remainingAmount: 0,
  remainingDueDate: '',
@@ -2447,6 +2492,8 @@ export default function MemberDetailPage() {
  freePadelSessions: member.freePadelSessions ?? 0,
  freeAssessmentSessions: member.freeAssessmentSessions ?? 0,
  freeMoreSessions: member.freeMoreSessions ?? 0,
+ freeSaunaSessions: member.freeSaunaSessions ?? 0,
+ freeSteamSessions: member.freeSteamSessions ?? 0,
  remainingFreezeDays: member.remainingFreezeDays ?? 0,
  remainingAmount: (editBasicInfoOriginalRemaining.current = member.remainingAmount ?? 0),
  remainingDueDate: (member as any).remainingDueDate ? formatDateYMD((member as any).remainingDueDate) : '',
@@ -3198,6 +3245,32 @@ export default function MemberDetailPage() {
  </button>
  </div>
  )}
+
+ {([
+ { kind: 'sauna' as const, on: settings.saunaEnabled && settings.saunaLimited, field: 'freeSaunaSessions', label: tr('الساونا', 'Sauna'), border: 'border-orange-500', text: 'text-orange-600 dark:text-orange-400', btn: 'bg-orange-600 hover:bg-orange-700' },
+ { kind: 'steam' as const, on: settings.steamEnabled && settings.steamLimited, field: 'freeSteamSessions', label: tr('الاستيم', 'Steam'), border: 'border-sky-500', text: 'text-sky-600 dark:text-sky-400', btn: 'bg-sky-600 hover:bg-sky-700' },
+ ]).filter(s => s.on).map(s => {
+ const remaining = Number((member as any)[s.field]) || 0
+ const total = Number((member as any).offerBenefits?.[s.field]) || 0
+ return (
+ <div key={s.kind} data-service={s.kind} className={`bg-white dark:bg-gray-800 rounded-xl shadow p-4 border-s-4 ${s.border}`}>
+ <div className="flex items-center justify-between mb-2">
+ <p className="text-xs text-gray-600 dark:text-white font-semibold">{s.label}</p>
+ </div>
+ <p className={`text-3xl font-bold ${s.text} mb-1`}>{remaining}</p>
+ {total > 0 && remaining <= total && (
+ <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-2">{locale === 'ar' ? 'استخدم' : 'Used'} {total - remaining} {locale === 'ar' ? 'من' : 'of'} {total}</p>
+ )}
+ <button
+ onClick={() => handleUseSaunaSteam(s.kind)}
+ disabled={remaining <= 0 || loading}
+ className={`w-full ${s.btn} text-white text-xs py-1.5 rounded disabled:bg-gray-400 disabled:cursor-not-allowed`}
+ >
+ {t('memberDetails.useSession')}
+ </button>
+ </div>
+ )
+ })}
 
  {settings.padelEnabled && (
  <div className={`bg-white dark:bg-gray-800 rounded-xl shadow p-4 border-s-4 border-amber-500`}>
@@ -4177,6 +4250,38 @@ export default function MemberDetailPage() {
  type="number"
  value={editBasicInfoData.freeGroupClassSessions || ''}
  onChange={(e) => setEditBasicInfoData({ ...editBasicInfoData, freeGroupClassSessions: parseInt(e.target.value) || 0 })}
+ className="w-full px-2 py-1.5 border rounded text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+ placeholder="0"
+ min="0"
+ />
+ </div>
+ )}
+
+ {settings.saunaEnabled && settings.saunaLimited && (
+ <div>
+ <label className="block text-xs font-medium mb-1">
+ {tr('رصيد الساونا', 'Sauna balance')}
+ </label>
+ <input
+ type="number"
+ value={editBasicInfoData.freeSaunaSessions || ''}
+ onChange={(e) => setEditBasicInfoData({ ...editBasicInfoData, freeSaunaSessions: parseInt(e.target.value) || 0 })}
+ className="w-full px-2 py-1.5 border rounded text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+ placeholder="0"
+ min="0"
+ />
+ </div>
+ )}
+
+ {settings.steamEnabled && settings.steamLimited && (
+ <div>
+ <label className="block text-xs font-medium mb-1">
+ {tr('رصيد الاستيم', 'Steam balance')}
+ </label>
+ <input
+ type="number"
+ value={editBasicInfoData.freeSteamSessions || ''}
+ onChange={(e) => setEditBasicInfoData({ ...editBasicInfoData, freeSteamSessions: parseInt(e.target.value) || 0 })}
  className="w-full px-2 py-1.5 border rounded text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
  placeholder="0"
  min="0"

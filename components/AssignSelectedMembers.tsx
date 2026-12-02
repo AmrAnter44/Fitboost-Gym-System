@@ -21,6 +21,8 @@ interface Item {
   memberNumber?: string | null
   isActive?: boolean
   expiryDate?: string | null
+  startDate?: string | null
+  createdAt?: string | null
   // ليد
   type?: 'visitor' | 'dayuse' | 'invitation'
   source?: string
@@ -31,6 +33,8 @@ interface Props {
   staff: Array<{ staffId: string; name: string }>
   /** بعد الإرسال — اللي اتنقلوا فعلاً (للإكسيل) */
   onAssigned: (kind: AssignKind, moved: any[]) => void
+  /** 🔁 نقل من سيلز: يعرض أعضاء السيلز ده بس (من غير تاب الليدز) وينقل المختارين لسيلز تاني */
+  fromStaffId?: string
 }
 
 const API: Record<AssignKind, { url: string; idsField: string }> = {
@@ -46,6 +50,11 @@ export default function AssignSelectedMembers(props: Props) {
   const [kind, setKind] = useState<AssignKind>('members')
   //  الليدز بتتحمّل أول مرة التاب يتفتح — وبعدها التابين بيفضلوا موجودين عشان التحديد مايضيعش
   const [leadsOpened, setLeadsOpened] = useState(false)
+
+  //  نقل من سيلز معيّن → أعضاء بس، من غير تابات
+  if (props.fromStaffId) {
+    return <div data-assign-selected><Picker key={props.fromStaffId} kind="members" {...props} /></div>
+  }
 
   return (
     <div data-assign-selected>
@@ -75,7 +84,7 @@ export default function AssignSelectedMembers(props: Props) {
   )
 }
 
-function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
+function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: AssignKind }) {
   const { tr, locale } = useLanguage()
   const ar = locale === 'ar'
   const isLeads = kind === 'leads'
@@ -91,6 +100,8 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
   const [source, setSource] = useState('all')
   const [addedFrom, setAddedFrom] = useState('')
   const [addedTo, setAddedTo] = useState('')
+  //  📅 أعضاء: الفترة على تاريخ الاشتراك ولا تاريخ الانتهاء
+  const [dateField, setDateField] = useState<'start' | 'expiry'>('start')
   const [shown, setShown] = useState(PAGE)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [salesId, setSalesId] = useState('')
@@ -100,7 +111,7 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
   const load = async () => {
     setFailed(false)
     try {
-      const res = await fetch(api.url, { cache: 'no-store' })
+      const res = await fetch(fromStaffId ? `${api.url}?fromStaffId=${encodeURIComponent(fromStaffId)}` : api.url, { cache: 'no-store' })
       if (!res.ok) throw new Error()
       const list: Item[] = (await res.json())[kind] ?? []
       setItems(list)
@@ -116,7 +127,9 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
 
   //  أي تغيير في الاختيار بعد «إرسال» لازم يتأكد من الأول
   useEffect(() => { setConfirming(false) }, [selected, salesId])
-  useEffect(() => { setShown(PAGE) }, [search, category, source, addedFrom, addedTo])
+  useEffect(() => { setShown(PAGE) }, [search, category, source, addedFrom, addedTo, dateField])
+  //  تاريخ العضو حسب الاختيار (الاشتراك = تاريخ البداية، ولو مش موجود تاريخ التسجيل)
+  const memberDate = (m: Item) => dateField === 'expiry' ? m.expiryDate : (m.startDate || m.createdAt)
 
   const isCurrent = (m: Item) =>
     !!m.isActive && (!m.expiryDate || new Date(m.expiryDate) >= new Date(new Date().setHours(0, 0, 0, 0)))
@@ -141,7 +154,16 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
         const added = new Date(m.addedAt || 0).getTime()
         if (addedFrom && added < dayStart(addedFrom)) return false
         if (addedTo && added >= dayStart(addedTo, 1)) return false
-      } else if (category !== 'all' && isCurrent(m) !== (category === 'active')) return false
+      } else {
+        if (category !== 'all' && isCurrent(m) !== (category === 'active')) return false
+        if (addedFrom || addedTo) {
+          const d = memberDate(m)
+          if (!d) return false
+          const t = new Date(d).getTime()
+          if (addedFrom && t < dayStart(addedFrom)) return false
+          if (addedTo && t >= dayStart(addedTo, 1)) return false
+        }
+      }
 
       if (!q) return true
       //  رقم قصير = رقم العضوية بالظبط، ورقم طويل = جزء من التليفون
@@ -151,7 +173,7 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
       }
       return normalizeArabic(m.name).includes(text)
     })
-  }, [items, isLeads, search, category, source, addedFrom, addedTo, ar])
+  }, [items, isLeads, search, category, source, addedFrom, addedTo, dateField, ar])
 
   const allSelected = filtered.length > 0 && filtered.every(m => selected.has(m.id))
   const hiddenSelected = useMemo(() => {
@@ -167,6 +189,8 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
     })
 
   const salesName = staff.find(s => s.staffId === salesId)?.name?.trim() || ''
+  const fromName = fromStaffId ? (staff.find(s => s.staffId === fromStaffId)?.name?.trim() || '') : ''
+  const targets = fromStaffId ? staff.filter(s => s.staffId !== fromStaffId) : staff
   const unitAr = isLeads ? 'ليد' : 'عضو'
   const unitEn = isLeads ? 'leads' : 'members'
 
@@ -177,7 +201,7 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
       const res = await fetch(api.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [api.idsField]: [...selected], salesStaffId: salesId }),
+        body: JSON.stringify({ [api.idsField]: [...selected], salesStaffId: salesId, ...(fromStaffId ? { fromStaffId } : {}) }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -185,10 +209,14 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
         return
       }
       if (data.assigned > 0) {
-        toast.success(tr(`اتبعت ${data.assigned} ${unitAr} لـ ${salesName}`, `${data.assigned} ${unitEn} sent to ${salesName}`))
+        toast.success(fromStaffId
+          ? tr(`اتنقل ${data.assigned} ${unitAr} من ${fromName} لـ ${salesName}`, `${data.assigned} ${unitEn} moved from ${fromName} to ${salesName}`)
+          : tr(`اتبعت ${data.assigned} ${unitAr} لـ ${salesName}`, `${data.assigned} ${unitEn} sent to ${salesName}`))
       }
       if (data.skipped > 0) {
-        toast.warning(tr(
+        toast.warning(fromStaffId
+          ? tr(`${data.skipped} ${unitAr} مااتنقلوش لأنهم مابقوش مع ${fromName}`, `${data.skipped} ${unitEn} were not moved because they are no longer with ${fromName}`)
+          : tr(
           `${data.skipped} ${unitAr} مااتبعتوش لأنهم مابقوش من غير سيلز`,
           `${data.skipped} ${unitEn} were not sent because they are no longer unassigned`
         ))
@@ -196,7 +224,8 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
       setSelected(new Set())
       setSalesId('')
       await load()
-      onAssigned(kind, Array.isArray(data.moved) ? data.moved : [])
+      //  في النقل: اسم السيلز القديم يتكتب في الإكسيل كمان
+      onAssigned(kind, Array.isArray(data.moved) ? data.moved.map((r: any) => (fromStaffId ? { ...r, fromSalesName: fromName } : r)) : [])
     } catch {
       toast.error(tr('مشكلة في الاتصال. حدّث الصفحة واتأكد قبل ما تبعت تاني', 'Connection problem. Refresh and check before sending again'))
     } finally {
@@ -220,7 +249,9 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
   if (items.length === 0) {
     return (
       <p className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">
-        {isLeads ? tr('كل الليدز معاهم سيلز', 'Every lead has a salesperson') : tr('كل الأعضاء معاهم سيلز', 'Every member has a salesperson')}
+        {fromStaffId
+          ? tr(`مفيش أعضاء مع ${fromName}`, `${fromName} has no members`)
+          : isLeads ? tr('كل الليدز معاهم سيلز', 'Every lead has a salesperson') : tr('كل الأعضاء معاهم سيلز', 'Every member has a salesperson')}
       </p>
     )
   }
@@ -280,6 +311,32 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
         </div>
       )}
 
+      {/* 📅 أعضاء: فترة (تاريخ الاشتراك أو الانتهاء) */}
+      {!isLeads && (
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:grid-cols-3 gap-3">
+          <label className="min-[400px]:col-span-2 sm:col-span-1 min-w-0">
+            <span className={smallLabel}>{tr('الفترة على', 'Period by')}</span>
+            <select data-date-field value={dateField} onChange={e => setDateField(e.target.value as 'start' | 'expiry')} disabled={sending} className={field}>
+              <option value="start">{tr('تاريخ الاشتراك', 'Subscription date')}</option>
+              <option value="expiry">{tr('تاريخ الانتهاء', 'Expiry date')}</option>
+            </select>
+          </label>
+          <label className="min-w-0">
+            <span className={smallLabel}>{tr('من تاريخ', 'From')}</span>
+            <input data-from type="date" value={addedFrom} max={addedTo || undefined} onChange={e => setAddedFrom(e.target.value)} disabled={sending} className={field} />
+          </label>
+          <label className="min-w-0">
+            <span className={smallLabel}>{tr('إلى تاريخ', 'To')}</span>
+            <input data-to type="date" value={addedTo} min={addedFrom || undefined} onChange={e => setAddedTo(e.target.value)} disabled={sending} className={field} />
+          </label>
+          {(addedFrom || addedTo) && (
+            <button type="button" onClick={() => { setAddedFrom(''); setAddedTo('') }} disabled={sending} className="min-[400px]:col-span-2 sm:col-span-3 justify-self-start text-xs font-bold text-primary-700 dark:text-primary-300 hover:underline">
+              {tr('مسح الفترة', 'Clear period')}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* تحديد الكل */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer text-sm font-bold text-gray-800 dark:text-gray-200">
@@ -316,7 +373,7 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
           const current = !isLeads && isCurrent(m)
           const sourceText = isLeads ? leadSourceLabel(m.source || '', ar) : ''
           const typeText = isLeads ? leadTypeLabel(m.type || '', ar) : ''
-          const date = isLeads ? m.addedAt : m.expiryDate
+          const date = isLeads ? m.addedAt : memberDate(m)
           return (
             <label
               key={m.id}
@@ -345,7 +402,7 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
                     ? (m.type === 'visitor' ? sourceText : typeText)
                     : current ? tr('نشط', 'Active') : tr('منتهي', 'Expired')}
                 </span>
-                {date && <span className="block text-xs text-gray-500 dark:text-gray-400">{formatDateYMD(date)}</span>}
+                {date && <span className="block text-xs text-gray-500 dark:text-gray-400">{!isLeads && (dateField === 'expiry' ? tr('ينتهي ', 'Ends ') : tr('اشترك ', 'Joined '))}{formatDateYMD(date)}</span>}
               </span>
             </label>
           )
@@ -361,8 +418,8 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
       {!confirming ? (
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
           <select data-sales-select value={salesId} onChange={e => setSalesId(e.target.value)} aria-label={tr('السيلز', 'Salesperson')} className={field}>
-            <option value="">{tr('اختار السيلز', 'Choose a salesperson')}</option>
-            {staff.map(s => <option key={s.staffId} value={s.staffId}>{s.name}</option>)}
+            <option value="">{fromStaffId ? tr('انقلهم لـ…', 'Move them to…') : tr('اختار السيلز', 'Choose a salesperson')}</option>
+            {targets.map(s => <option key={s.staffId} value={s.staffId}>{s.name}</option>)}
           </select>
           <button
             type="button"
@@ -371,13 +428,15 @@ function Picker({ kind, staff, onAssigned }: Props & { kind: AssignKind }) {
             disabled={selected.size === 0 || !salesId}
             className="min-h-[44px] px-6 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-primary-contrast text-sm font-bold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {tr(`إرسال (${selected.size})`, `Send (${selected.size})`)}
+            {fromStaffId ? tr(`نقل (${selected.size})`, `Move (${selected.size})`) : tr(`إرسال (${selected.size})`, `Send (${selected.size})`)}
           </button>
         </div>
       ) : (
         <div role="alert" data-confirm className="p-3 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 ring-1 ring-yellow-300 dark:ring-yellow-700">
           <p className="text-sm font-bold text-yellow-800 dark:text-yellow-200 mb-3">
-            {isLeads
+            {fromStaffId
+              ? tr(`هتنقل ${selected.size} عضو من ${fromName} لـ ${salesName}، ومتابعاتهم المفتوحة هتتنقل معاهم`, `${selected.size} members and their open follow-ups will move from ${fromName} to ${salesName}`)
+              : isLeads
               ? tr(`هتبعت ${selected.size} ليد لـ ${salesName}`, `${selected.size} leads will go to ${salesName}`)
               : tr(
                   `هتبعت ${selected.size} عضو لـ ${salesName}، ومتابعاتهم المفتوحة هتتنقل له كمان`,

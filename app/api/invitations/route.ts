@@ -5,6 +5,7 @@ import { addPoints } from '../../../lib/points'
 import { verifyAuth } from '../../../lib/auth'
 import { getOwnSalesId } from '../../../lib/salesRep'
 import { createAuditLog, getIpAddress, getUserAgent } from '../../../lib/auditLog'
+import { canEditLeadDetails, LEAD_EDIT_FORBIDDEN_MESSAGE } from '../../../lib/leadEdit'
 
 // 🪪 الشخص الواحد (بالرقم القومي) ليه 3 دعوات بس — على كل الأعضاء
 const MAX_INVITATIONS_PER_GUEST = 3
@@ -331,6 +332,15 @@ export async function PUT(request: Request) {
 
     if (!id) {
       return NextResponse.json({ error: 'Invitation ID is required' }, { status: 400 })
+    }
+
+    //  ✏️ تعديل اسم/رقم الضيف (ليد دعوة) للأدمن ومسؤول السيلز بس
+    if ((guestName !== undefined || guestPhone !== undefined) && !canEditLeadDetails(user)) {
+      const cur = await prisma.invitation.findUnique({ where: { id }, select: { guestName: true, guestPhone: true } })
+      const same = (a: unknown, b: unknown) => String(a ?? '').trim() === String(b ?? '').trim()
+      if (cur && ((guestName !== undefined && !same(guestName, cur.guestName)) || (guestPhone !== undefined && !same(guestPhone, cur.guestPhone)))) {
+        return NextResponse.json({ error: LEAD_EDIT_FORBIDDEN_MESSAGE }, { status: 403 })
+      }
     }
 
     const updateData: any = {}

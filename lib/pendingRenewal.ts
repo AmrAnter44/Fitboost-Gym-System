@@ -19,6 +19,8 @@ export interface PendingRenewalData {
   additionalNutrition?: number
   additionalPhysio?: number
   additionalGroupClass?: number
+  additionalSauna?: number   // 🧖
+  additionalSteam?: number   // ♨️
   additionalInBody?: number
   additionalInvitations?: number
   additionalFreezeDays?: number
@@ -118,6 +120,8 @@ export async function activatePendingRenewalForMember(memberId: string): Promise
         freeNutritionSessions: accumulate(member.freeNutritionSessions || 0, d.additionalNutrition || 0),
         freePhysioSessions: accumulate(member.freePhysioSessions || 0, d.additionalPhysio || 0),
         freeGroupClassSessions: accumulate(member.freeGroupClassSessions || 0, d.additionalGroupClass || 0),
+        freeSaunaSessions: accumulate((member as any).freeSaunaSessions || 0, d.additionalSauna || 0),
+        freeSteamSessions: accumulate((member as any).freeSteamSessions || 0, d.additionalSteam || 0),
         inBodyScans: accumulate(member.inBodyScans || 0, d.additionalInBody || 0),
         invitations: accumulate(member.invitations || 0, d.additionalInvitations || 0),
         remainingFreezeDays: accumulate(member.remainingFreezeDays || 0, d.additionalFreezeDays || 0),

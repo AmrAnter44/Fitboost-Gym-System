@@ -3,6 +3,8 @@ import { prisma } from '../../../lib/prisma'
 import { requirePermission } from '../../../lib/auth'
 import { getOwnSalesId } from '../../../lib/salesRep'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../lib/auditLog'
+import { isValidVisitorPhone } from '../../../lib/countryCodes'
+import { canEditLeadDetails, LEAD_EDIT_FORBIDDEN_MESSAGE } from '../../../lib/leadEdit'
 
 // GET - جلب جميع الزوار مع فلترة وبحث
 
@@ -132,10 +134,10 @@ export async function POST(request: Request) {
     }
 
     // التحقق من صحة رقم الهاتف المصري
-    const phoneRegex = /^(010|011|012|015)[0-9]{8}$/
-    if (!phoneRegex.test(phone)) {
+    //  🌍 مصري (01x…) أو دولي بمفتاح الدولة (+966…) من اختيار الدولة في الفورم
+    if (!isValidVisitorPhone(phone)) {
       return NextResponse.json(
-        { error: 'رقم الهاتف غير صحيح. يجب أن يبدأ بـ 010, 011, 012, أو 015' },
+        { error: 'رقم الهاتف غير صحيح. الرقم المصري لازم يبدأ بـ 010 أو 011 أو 012 أو 015، ولأي دولة تانية اختار مفتاح الدولة' },
         { status: 400 }
       )
     }
@@ -352,10 +354,20 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'الزائر غير موجود' }, { status: 404 })
     }
 
+    //  ✏️ تعديل الاسم/الرقم/المصدر/المُحيل للأدمن ومسؤول السيلز بس (الحالة والملاحظات مفتوحين زي ما هما)
+    const same = (a: unknown, b: unknown) => String(a ?? '').trim() === String(b ?? '').trim()
+    const changesLeadDetails =
+      (name !== undefined && !same(name, existingVisitor.name)) ||
+      (phone !== undefined && !same(phone, existingVisitor.phone)) ||
+      (source !== undefined && !same(source, existingVisitor.source)) ||
+      (referrerMemberNumber !== undefined && !same(referrerMemberNumber, existingVisitor.referrerMemberNumber))
+    if (changesLeadDetails && !canEditLeadDetails(user)) {
+      return NextResponse.json({ error: LEAD_EDIT_FORBIDDEN_MESSAGE }, { status: 403 })
+    }
+
     // إذا تم تغيير رقم الهاتف، تحقق من عدم التكرار
     if (phone && phone !== existingVisitor.phone) {
-      const phoneRegex = /^(010|011|012|015)[0-9]{8}$/
-      if (!phoneRegex.test(phone)) {
+      if (!isValidVisitorPhone(phone)) {
         return NextResponse.json(
           { error: 'رقم الهاتف غير صحيح' },
           { status: 400 }

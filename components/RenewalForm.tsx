@@ -74,6 +74,8 @@ export default function RenewalForm({ member, onSuccess, onClose }: RenewalFormP
   const [freeNutritionSessions, setFreeNutritionSessions] = useState('0')
   const [freePhysioSessions, setFreePhysioSessions] = useState('0')
   const [freeGroupClassSessions, setFreeGroupClassSessions] = useState('0')
+  const [freeSaunaSessions, setFreeSaunaSessions] = useState('0') // 🧖
+  const [freeSteamSessions, setFreeSteamSessions] = useState('0') // ♨️
   const [inBodyScans, setInBodyScans] = useState('0')
   const [invitations, setInvitations] = useState('0')
   const [freezeDays, setFreezeDays] = useState('0')
@@ -212,6 +214,8 @@ export default function RenewalForm({ member, onSuccess, onClose }: RenewalFormP
     setFreeNutritionSessions((offer.freeNutritionSessions || 0).toString())
     setFreePhysioSessions((offer.freePhysioSessions || 0).toString())
     setFreeGroupClassSessions((offer.freeGroupClassSessions || 0).toString())
+    setFreeSaunaSessions((offer.freeSaunaSessions || 0).toString())
+    setFreeSteamSessions((offer.freeSteamSessions || 0).toString())
     setInBodyScans(offer.inBodyScans.toString())
     setInvitations(offer.invitations.toString())
     setFreezeDays(offer.freezeDays.toString())
@@ -260,6 +264,9 @@ export default function RenewalForm({ member, onSuccess, onClose }: RenewalFormP
           freeNutritionSessions: parseInt(freeNutritionSessions) || 0,
           freePhysioSessions: parseInt(freePhysioSessions) || 0,
           freeGroupClassSessions: parseInt(freeGroupClassSessions) || 0,
+          //  🧖 ♨️ بتتجدد بس لو الخدمة «محدودة»
+          freeSaunaSessions: settings.saunaEnabled && settings.saunaLimited ? (parseInt(freeSaunaSessions) || 0) : 0,
+          freeSteamSessions: settings.steamEnabled && settings.steamLimited ? (parseInt(freeSteamSessions) || 0) : 0,
           inBodyScans: parseInt(inBodyScans) || 0,
           invitations: parseInt(invitations) || 0,
           remainingFreezeDays: parseInt(freezeDays) || 0,

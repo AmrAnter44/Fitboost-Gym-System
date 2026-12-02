@@ -10,6 +10,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import { LoadingScreen } from '../../components/Spinner'
 import type { MessageTemplate } from './MessageTemplateManager'
 import { maskPhone, displayPhone } from '../../lib/maskPhone'
+import { canEditLeadDetails } from '../../lib/leadEdit'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -122,8 +123,12 @@ function FollowUpsPageContent() {
   const { hasPermission, loading: permissionsLoading, user, permissions } = usePermissions()
   // 💼 صلاحية مسؤول السيلز — مخصصة لإدارة كل حاجة في تاب إدارة السيلز
   const canManageSales = hasPermission('canManageSales')
+  //  ✏️ تعديل بيانات الليد (الاسم/الرقم/المصدر) للأدمن والمدير ومسؤول السيلز بس
+  const canEditLeads = canEditLeadDetails(user ? { role: user.role, permissions: { canManageSales } } : null)
   // 💰 تاب التحصيل/العمولات: الإدارة ومسؤول السيلز، والسيلز لعمولته هو — مش الريسبشن (السيرفر بيطبّق نفس القاعدة)
   const canSeeCollection = canManageSales || user?.role === 'MANAGER' || !!user?.isSales
+  //  🧭 شكل زرار في شريط الأقسام (ناف) — المختار بلون واحد للكل
+  const navTabClass = (active: boolean) => `shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-colors duration-200 ${active ? 'bg-primary-500 text-primary-contrast shadow-sm' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`
   //  إخفاء أرقام المتابعات (مشفّرة في القوايم وجوّه نافذة المتابعة)
   //  قيد إخفاء الأرقام: قيمة خام (مش hasPermission اللي بيتخطّى للأونر/الأدمن) — الأدمن يشوف عادي
   const hideNumbers = permissions?.hideFollowUpNumbers === true
@@ -1324,17 +1329,19 @@ function FollowUpsPageContent() {
   //  Deep-link من الـ Dashboard smart search — يفتح modal الزائر فور التحميل
   const [hasOpenedFromUrl, setHasOpenedFromUrl] = useState(false)
   useEffect(() => {
-    if (hasOpenedFromUrl) return
+    if (hasOpenedFromUrl || permissionsLoading) return //  نستنى الصلاحيات عشان نعرف نفتح تعديل ولا سجل
     const targetVisitorId = searchParams.get('visitor')
     if (!targetVisitorId) return
     if (!allFollowUps || allFollowUps.length === 0) return
     const match = allFollowUps.find(fu => fu.visitor?.id === targetVisitorId)
     if (match) {
-      handleEditFollowUp(match)
+      //  اللي يقدر يعدّل → نافذة التعديل؛ الباقي → سجل متابعات الليد (عرض بس)
+      if (canEditLeads) handleEditFollowUp(match)
+      else openHistoryModal(match.visitor as any)
       setHasOpenedFromUrl(true)
       router.replace('/followups', { scroll: false })
     }
-  }, [searchParams, allFollowUps, hasOpenedFromUrl, handleEditFollowUp, router])
+  }, [searchParams, allFollowUps, hasOpenedFromUrl, handleEditFollowUp, openHistoryModal, canEditLeads, permissionsLoading, router])
 
   const confirmEdit = useCallback(async () => {
     if (!editTarget) return
@@ -2305,7 +2312,7 @@ function FollowUpsPageContent() {
       )}
 
       {/* Header */}
-      <div className="mb-6">
+      <div>
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
           <div>
             <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
@@ -2376,16 +2383,15 @@ function FollowUpsPageContent() {
           </div>
         )}
 
-        {/* View Mode Tabs */}
-        <div className="flex gap-2 mb-4 flex-wrap">
+      </div>
+
+        {/* View Mode Tabs — شريط تنقّل (ناف) — برّه الهيدر عشان يفضل ثابت فوق وإنت بتنزل */}
+        <nav aria-label={locale === 'ar' ? 'أقسام المتابعات' : 'Follow-up sections'} data-followups-nav className="sticky top-0 z-20 mb-4 -mx-1 px-1 py-1 bg-gray-50/90 dark:bg-gray-900/90 backdrop-blur">
+        <div className="flex gap-1 overflow-x-auto rounded-xl bg-white dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 shadow-sm p-1 [scrollbar-width:none]">
           <button
             onClick={() => setViewMode('list')}
             aria-current={viewMode === 'list' ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-              viewMode === 'list'
-                ? 'bg-primary-500 text-primary-contrast'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-            }`}
+            className={navTabClass(viewMode === 'list')}
           >
             <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
             {t('followups.viewModes.list')}
@@ -2394,11 +2400,7 @@ function FollowUpsPageContent() {
           <button
             onClick={() => setViewMode('visitors')}
             aria-current={viewMode === 'visitors' ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-              viewMode === 'visitors'
-                ? 'bg-primary-500 text-primary-contrast'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-            }`}
+            className={navTabClass(viewMode === 'visitors')}
           >
             <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-1.13a4 4 0 10-4-4 4 4 0 004 4zm6 0a3 3 0 10-2.83-4"/></svg>
             {t('nav.visitors')}
@@ -2408,11 +2410,7 @@ function FollowUpsPageContent() {
           <button
             onClick={() => setViewMode('analytics')}
             aria-current={viewMode === 'analytics' ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-              viewMode === 'analytics'
-                ? 'bg-primary-500 text-primary-contrast'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-            }`}
+            className={navTabClass(viewMode === 'analytics')}
           >
             <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6m0 13l-3-3m3 3l3-3m6 3V10m0 9l3-3m-3 3l-3-3"/></svg>
             {t('followups.viewModes.analytics')}
@@ -2422,11 +2420,7 @@ function FollowUpsPageContent() {
           <button
             onClick={() => setViewMode('collection')}
             aria-current={viewMode === 'collection' ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-              viewMode === 'collection'
-                ? 'bg-orange-500 text-white'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-            }`}
+            className={navTabClass(viewMode === 'collection')}
           >
             <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             {locale === 'ar'
@@ -2438,11 +2432,7 @@ function FollowUpsPageContent() {
           <button
             onClick={() => setViewMode('calendar')}
             aria-current={viewMode === 'calendar' ? 'page' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-              viewMode === 'calendar'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-            }`}
+            className={navTabClass(viewMode === 'calendar')}
           >
             <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
             {locale === 'ar' ? 'الكاليندر' : 'Calendar'}
@@ -2453,18 +2443,16 @@ function FollowUpsPageContent() {
             <button
               onClick={() => setViewMode('sales-mgmt')}
               aria-current={viewMode === 'sales-mgmt' ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold transition-colors duration-200 ${
-                viewMode === 'sales-mgmt'
-                  ? 'bg-purple-600 text-white'
-                  : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
-              }`}
+              className={navTabClass(viewMode === 'sales-mgmt')}
             >
               <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
               {locale === 'ar' ? 'إدارة السيلز' : 'Sales Mgmt'}
             </button>
           )}
         </div>
+        </nav>
 
+      <div className="mb-6">
         {/* أعضاء عيد ميلادهم اليوم */}
         {birthdayMembers.length > 0 && (
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-pink-200 dark:ring-pink-900/50 p-3 sm:p-4 mb-4">
@@ -3122,7 +3110,8 @@ function FollowUpsPageContent() {
         </div>
       )}
 
-      {/* Unified Filters Card */}
+      {/* Unified Filters Card — بيظهر في «قائمة» بس */}
+      {viewMode === 'list' && (
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 mb-6 overflow-visible">
 
         {/* Row 1: Personal quick filters + sort toggle */}
@@ -3574,6 +3563,7 @@ function FollowUpsPageContent() {
           )}
         </div>
       </div>
+      )}
 
       {/* Analytics View */}
       {viewMode === 'analytics' && <SalesDashboard />}
@@ -3759,8 +3749,8 @@ function FollowUpsPageContent() {
                           <svg className="w-4 h-4" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                         </button>
                       )}
-                      {/* زر تعديل - للزوار والدعوات */}
-                      {!isExpired && !isExpiring && !followUp.id.startsWith('dayuse-') && (
+                      {/* زر تعديل - للزوار والدعوات (للأدمن ومسؤول السيلز بس) */}
+                      {canEditLeads && !isExpired && !isExpiring && !followUp.id.startsWith('dayuse-') && (
                         <button
                           onClick={() => handleEditFollowUp(followUp)}
                           className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 px-2 sm:px-3 py-1 rounded bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors duration-200 inline-flex items-center"

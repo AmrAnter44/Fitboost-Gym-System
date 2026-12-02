@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useLanguage } from '../contexts/LanguageContext'
 import { useDebounce } from '../hooks/useDebounce'
 import { usePermissions } from '../hooks/usePermissions'
+import { canEditLeadDetails } from '../lib/leadEdit'
 
 type MemberHit = {
   kind: 'member'
@@ -29,6 +30,26 @@ type VisitorHit = {
   status: string | null
   assignedTo: string | null
   salesName: string | null
+  //  📋 تفاصيل الليد (زرار «عرض»)
+  createdAt: string | null
+  interestedIn: string | null
+  notes: string | null
+  gender: string | null
+  referrerMemberNumber: string | null
+  lastFollowUp: { createdAt: string | null; notes: string | null; nextFollowUpDate: string | null } | null
+}
+
+//  أسماء المصادر والحالات بالعربي (نفس قيم فورم الزوار)
+const SOURCE_LABELS: Record<string, [string, string]> = {
+  'walk-in': ['زيارة مباشرة', 'Walk-in'], 'call-in': ['اتصال', 'Call-in'], suggestion: ['اقتراح', 'Suggestion'],
+  facebook: ['فيسبوك', 'Facebook'], instagram: ['انستجرام', 'Instagram'], tiktok: ['تيك توك', 'TikTok'],
+  chatgpt: ['ChatGPT', 'ChatGPT'], google_maps: ['جوجل ماب', 'Google Maps'], website: ['الموقع الإلكتروني', 'Website'],
+  friend_referral: ['إحالة صديق', 'Friend referral'], friend: ['صديق', 'Friend'], other: ['أخرى', 'Other'],
+  invitation: ['دعوة', 'Invitation'],
+}
+const STATUS_LABELS: Record<string, [string, string]> = {
+  pending: ['قيد المتابعة', 'Pending'], contacted: ['تم التواصل', 'Contacted'],
+  subscribed: ['اشترك', 'Subscribed'], rejected: ['مرفوض', 'Rejected'],
 }
 
 type DayUseHit = {
@@ -97,6 +118,17 @@ export default function DashboardSmartSearch() {
   const [visitors, setVisitors] = useState<VisitorHit[]>([])
   const [dayUses, setDayUses] = useState<DayUseHit[]>([])
   const [loading, setLoading] = useState(false)
+  //  📋 الليد اللي فاتح تفاصيله (زرار «عرض»)
+  const [leadDetails, setLeadDetails] = useState<VisitorHit | null>(null)
+  useEffect(() => {
+    if (!leadDetails) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setLeadDetails(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [leadDetails])
+  const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString(ar ? 'ar-EG' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '—'
+  const fmtTime = (s: string | null) => s ? new Date(s).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: 'numeric', minute: '2-digit' }) : '—'
+  const label = (map: Record<string, [string, string]>, v: string | null) => v ? (map[v] ? map[v][ar ? 0 : 1] : v) : '—'
   // تحميل كسول: البيانات (3 جداول كاملة) تتجاب أول ما المستخدم يقف على البحث فعلاً،
   // مش مع كل فتحة للداشبورد (كانت بتتحمل ببلاش في كل نافذة/تاب)
   const [activated, setActivated] = useState(false)
@@ -143,6 +175,14 @@ export default function DashboardSmartSearch() {
             // الـ assignedTo بيتاخد من آخر متابعة (الـ API بترجع followUps: [{ assignedTo }])
             assignedTo: v.followUps?.[0]?.assignedTo || null,
             salesName: v.assignedName || null,
+            createdAt: v.createdAt || null,
+            interestedIn: v.interestedIn || null,
+            notes: v.notes || null,
+            gender: v.gender || null,
+            referrerMemberNumber: v.referrerMemberNumber || null,
+            lastFollowUp: v.followUps?.[0]
+              ? { createdAt: v.followUps[0].createdAt || null, notes: v.followUps[0].notes || null, nextFollowUpDate: v.followUps[0].nextFollowUpDate || null }
+              : null,
           })))
         }
         if (dRes.status === 'fulfilled' && dRes.value.ok) {
@@ -441,8 +481,19 @@ export default function DashboardSmartSearch() {
                           </Link>
                         )
                       }
+                      //  📋 زرار «عرض» لتفاصيل الليد (اتضاف امتى والساعة كام والمصدر …) — معلومات بس، متاح للكل
+                      const viewLead = hit.kind === 'visitor' ? (
+                        <button
+                          type="button"
+                          data-lead-view
+                          onClick={(e) => { e.stopPropagation(); setLeadDetails(hit); setOpen(false) }}
+                          className="text-xs font-bold px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 transition-colors"
+                        >
+                          {ar ? 'عرض' : 'View'}
+                        </button>
+                      ) : null
                       if (hit.kind === 'visitor' || hit.kind === 'dayuse') {
-                        return restricted ? (
+                        return <>{viewLead}{restricted ? (
                           <button
                             disabled
                             title={tip}
@@ -458,7 +509,7 @@ export default function DashboardSmartSearch() {
                           >
                             {ar ? 'اشتراك' : 'Subscribe'}
                           </Link>
-                        )
+                        )}</>
                       }
                       return null
                     })()}
@@ -488,6 +539,73 @@ export default function DashboardSmartSearch() {
               <span className="text-xs text-emerald-700 dark:text-emerald-300 font-bold shrink-0">{ar ? 'إضافة ←' : 'Add →'}</span>
             </Link>
           )}
+        </div>
+      )}
+
+      {/*  📋 تفاصيل الليد */}
+      {leadDetails && (
+        <div
+          className="fixed inset-0 z-[10000] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => e.target === e.currentTarget && setLeadDetails(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lead-details-title"
+          dir={ar ? 'rtl' : 'ltr'}
+        >
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto ring-1 ring-gray-200 dark:ring-gray-700">
+            <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100 dark:border-gray-700">
+              <div className="min-w-0">
+                <h3 id="lead-details-title" className="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">{leadDetails.name || (ar ? 'بدون اسم' : 'No name')}</h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400 font-mono" dir="ltr">{leadDetails.phone || '—'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeadDetails(null)}
+                aria-label={ar ? 'إغلاق' : 'Close'}
+                className="p-2 rounded-lg text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <svg fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <dl className="p-5 grid grid-cols-2 gap-3 text-sm">
+              {([
+                [ar ? 'اتضاف يوم' : 'Added on', fmtDate(leadDetails.createdAt), true],
+                [ar ? 'الساعة' : 'Time', fmtTime(leadDetails.createdAt), false],
+                [ar ? 'المصدر' : 'Source', label(SOURCE_LABELS, leadDetails.source), false],
+                [ar ? 'الحالة' : 'Status', label(STATUS_LABELS, leadDetails.status), false],
+                [ar ? 'السيلز' : 'Sales', leadDetails.salesName || (ar ? 'مش متسجل' : 'Not assigned'), false],
+                [ar ? 'الجندر' : 'Gender', leadDetails.gender === 'male' ? (ar ? 'رجالة' : 'Male') : leadDetails.gender === 'female' ? (ar ? 'سيدات' : 'Female') : '—', false],
+                [ar ? 'مهتم بـ' : 'Interested in', leadDetails.interestedIn || '—', true],
+                ...(leadDetails.referrerMemberNumber ? [[ar ? 'رقم العضو اللي جابه' : 'Referred by member', '#' + leadDetails.referrerMemberNumber, true]] : []),
+                [ar ? 'ملاحظات' : 'Notes', leadDetails.notes || '—', true],
+                ...(leadDetails.lastFollowUp ? [
+                  [ar ? 'آخر متابعة' : 'Last follow-up', `${fmtDate(leadDetails.lastFollowUp.createdAt)} · ${fmtTime(leadDetails.lastFollowUp.createdAt)}${leadDetails.lastFollowUp.notes ? ' — ' + leadDetails.lastFollowUp.notes : ''}`, true],
+                  ...(leadDetails.lastFollowUp.nextFollowUpDate ? [[ar ? 'المتابعة الجاية' : 'Next follow-up', fmtDate(leadDetails.lastFollowUp.nextFollowUpDate), true]] : []),
+                ] : []),
+              ] as [string, string, boolean][]).map(([k, v, wide]) => (
+                <div key={k} data-lead-field={k} className={`${wide ? 'col-span-2' : ''} rounded-lg bg-gray-50 dark:bg-gray-900/40 ring-1 ring-gray-100 dark:ring-gray-700 p-3`}>
+                  <dt className="text-xs text-gray-500 dark:text-gray-400 mb-1">{k}</dt>
+                  <dd className="font-bold text-gray-900 dark:text-gray-100 break-words whitespace-pre-wrap">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="px-5 pb-5 flex gap-2">
+              {!(isSalesRole && !isMine(leadDetails)) && <Link
+                href={`/followups?visitor=${encodeURIComponent(leadDetails.id)}`}
+                onClick={() => { setLeadDetails(null); setQuery('') }}
+                className="flex-1 text-center text-sm font-bold px-4 py-2.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-primary-contrast transition-colors"
+              >
+                {canEditLeadDetails(user) ? (ar ? 'فتح وتعديل في المتابعات' : 'Open & edit in follow-ups') : (ar ? 'سجل المتابعات' : 'Follow-up history')}
+              </Link>}
+              <button
+                type="button"
+                onClick={() => setLeadDetails(null)}
+                className="px-4 py-2.5 rounded-lg text-sm font-bold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600"
+              >
+                {ar ? 'إغلاق' : 'Close'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

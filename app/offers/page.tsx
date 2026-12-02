@@ -118,6 +118,8 @@ export default function OffersPage() {
     freePoolSessions: '',
     freePadelSessions: '',
     freeAssessmentSessions: '',
+    freeSaunaSessions: '',
+    freeSteamSessions: '',
     nutritionPrice: '',
     physioPrice: '',
     groupClassPrice: '',
@@ -191,6 +193,8 @@ export default function OffersPage() {
       freePoolSessions: (offer as any).freePoolSessions?.toString() || '0',
       freePadelSessions: (offer as any).freePadelSessions?.toString() || '0',
       freeAssessmentSessions: (offer as any).freeAssessmentSessions?.toString() || '0',
+      freeSaunaSessions: (offer as any).freeSaunaSessions?.toString() || '0',
+      freeSteamSessions: (offer as any).freeSteamSessions?.toString() || '0',
       nutritionPrice: (offer as any).nutritionPrice?.toString() || '0',
       physioPrice: (offer as any).physioPrice?.toString() || '0',
       groupClassPrice: (offer as any).groupClassPrice?.toString() || '0',
@@ -280,6 +284,8 @@ export default function OffersPage() {
       freePoolSessions: '',
       freePadelSessions: '',
       freeAssessmentSessions: '',
+      freeSaunaSessions: '',
+      freeSteamSessions: '',
       nutritionPrice: '',
       physioPrice: '',
       groupClassPrice: '',
@@ -469,6 +475,20 @@ export default function OffersPage() {
                 <div>
                   <label className={labelCls}>{tr('جلسات حمام السباحة', 'Pool sessions')}</label>
                   <input type="number" value={formData.freePoolSessions} onChange={(e) => setFormData({ ...formData, freePoolSessions: e.target.value })} className={inputCls} placeholder="0" />
+                </div>
+              )}
+
+              {settings.saunaEnabled && settings.saunaLimited && (
+                <div>
+                  <label className={labelCls}>{tr('مرات الساونا', 'Sauna sessions')}</label>
+                  <input type="number" min="0" value={formData.freeSaunaSessions} onChange={(e) => setFormData({ ...formData, freeSaunaSessions: e.target.value })} className={inputCls} placeholder="0" />
+                </div>
+              )}
+
+              {settings.steamEnabled && settings.steamLimited && (
+                <div>
+                  <label className={labelCls}>{tr('مرات الاستيم', 'Steam sessions')}</label>
+                  <input type="number" min="0" value={formData.freeSteamSessions} onChange={(e) => setFormData({ ...formData, freeSteamSessions: e.target.value })} className={inputCls} placeholder="0" />
                 </div>
               )}
 
@@ -707,6 +727,18 @@ export default function OffersPage() {
                     <div className="flex justify-between items-center text-sm">
                       <span className="text-gray-600 dark:text-gray-400">{tr('جلسات حمام السباحة', 'Pool sessions')}</span>
                       <span className="font-bold text-gray-900 dark:text-gray-100">{(offer as any).freePoolSessions || 0}</span>
+                    </div>
+                  )}
+                  {settings.saunaEnabled && settings.saunaLimited && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-600 dark:text-gray-400">{tr('مرات الساونا', 'Sauna sessions')}</span>
+                      <span className="font-bold text-gray-900 dark:text-gray-100">{(offer as any).freeSaunaSessions || 0}</span>
+                    </div>
+                  )}
+                  {settings.steamEnabled && settings.steamLimited && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-600 dark:text-gray-400">{tr('مرات الاستيم', 'Steam sessions')}</span>
+                      <span className="font-bold text-gray-900 dark:text-gray-100">{(offer as any).freeSteamSessions || 0}</span>
                     </div>
                   )}
                   {settings.padelEnabled && (

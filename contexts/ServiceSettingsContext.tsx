@@ -13,6 +13,10 @@ interface ServiceSettings {
   poolEnabled: boolean
   padelEnabled: boolean
   assessmentEnabled: boolean
+  saunaEnabled: boolean    // 🧖
+  saunaLimited: boolean    // 🧖 محدودة بعدد في الباقة
+  steamEnabled: boolean    // ♨️
+  steamLimited: boolean    // ♨️ محدود بعدد في الباقة
   lostFoundEnabled: boolean
   pointsEnabled: boolean
   mixedGymEnabled: boolean  // 🚻 جيم مكس — يفعّل حقل الجنس
@@ -67,6 +71,10 @@ function parseSettings(data: any): ServiceSettings {
     poolEnabled: data.poolEnabled ?? true,
     padelEnabled: data.padelEnabled ?? true,
     assessmentEnabled: data.assessmentEnabled ?? true,
+    saunaEnabled: data.saunaEnabled ?? false,
+    saunaLimited: data.saunaLimited ?? false,
+    steamEnabled: data.steamEnabled ?? false,
+    steamLimited: data.steamLimited ?? false,
     lostFoundEnabled: data.lostFoundEnabled ?? true,
     pointsEnabled: data.pointsEnabled,
     mixedGymEnabled: data.mixedGymEnabled ?? false,
@@ -154,6 +162,10 @@ function getDefaultSettings(): ServiceSettings {
     poolEnabled: true,
     padelEnabled: true,
     assessmentEnabled: true,
+    saunaEnabled: false,
+    saunaLimited: false,
+    steamEnabled: false,
+    steamLimited: false,
     lostFoundEnabled: true,
     pointsEnabled: true,
     mixedGymEnabled: false,

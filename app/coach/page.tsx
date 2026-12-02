@@ -9,6 +9,7 @@ import { useLanguage } from '../../contexts/LanguageContext'
 import { useToast } from '../../contexts/ToastContext'
 import { LoadingScreen } from '../../components/Spinner'
 import CoachClassBookings from '../../components/CoachClassBookings'
+import { useLiveRefresh } from '../../hooks/useLiveRefresh'
 
 const SignaturePad = nextDynamic(() => import('../../components/SignaturePad'), { ssr: false })
 
@@ -222,17 +223,10 @@ export default function CoachDashboard() {
     return () => clearInterval(interval)
   }, [user])
 
-  //  Polling إشعارات الكوتش كل 3 دقايق — عشان لو حصل تعيين عضو/اشتراك جديد
-  // وهو ساكت في الصفحة، يتنبه فوراً (مش لازم يعمل refresh)
-  useEffect(() => {
-    if (!user || user.role !== 'COACH') return
-    const uid = user.userId || user.id
-    if (!uid) return
-    const interval = setInterval(() => {
-      fetchCoachNotifications(uid)
-    }, 180000) //  3 دقايق
-    return () => clearInterval(interval)
-  }, [user])
+  //  إشعارات الكوتش كل 20 ثانية (كانت كل 3 دقايق) + فوراً لما يرجع للصفحة —
+  //  عشان العضو اللي اتأسند له يظهر على طول من غير refresh
+  const coachUid = user && user.role === 'COACH' ? (user.userId || user.id) : null
+  useLiveRefresh(() => coachUid ? fetchCoachNotifications(coachUid) : undefined, 20000, !!coachUid)
 
   //  🔄 تحديث دوري للتارجت كل دقيقتين — self-heal: لو علّق/فشل مرة، يرجع لوحده
   useEffect(() => {

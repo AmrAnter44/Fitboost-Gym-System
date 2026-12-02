@@ -50,6 +50,8 @@ export async function POST(request: Request) {
       freeNutritionSessions,
       freePhysioSessions,
       freeGroupClassSessions,
+      freeSaunaSessions,   // 🧖
+      freeSteamSessions,   // ♨️
       inBodyScans,
       invitations,
       remainingFreezeDays,
@@ -151,6 +153,14 @@ export async function POST(request: Request) {
     const additionalGroupClassSessions = freeGroupClassSessions || 0
     const totalGroupClassSessions = accumulate(currentGroupClassSessions, additionalGroupClassSessions)
 
+    //  🧖 ♨️ الساونا والاستيم (بيتبعتوا بس لو الخدمة «محدودة»)
+    const currentSaunaSessions = (member as any).freeSaunaSessions || 0
+    const additionalSaunaSessions = Math.max(0, parseInt(String(freeSaunaSessions ?? 0)) || 0)
+    const totalSaunaSessions = accumulate(currentSaunaSessions, additionalSaunaSessions)
+    const currentSteamSessions = (member as any).freeSteamSessions || 0
+    const additionalSteamSessions = Math.max(0, parseInt(String(freeSteamSessions ?? 0)) || 0)
+    const totalSteamSessions = accumulate(currentSteamSessions, additionalSteamSessions)
+
     //  عدد حصص الدخول من الباقة الجديدة (باقة محدودة الدخلات)
     let renewOfferMaxCheckIns = 0
     let renewEntriesOnly = false
@@ -231,6 +241,8 @@ export async function POST(request: Request) {
         additionalNutrition: additionalNutritionSessions,
         additionalPhysio: additionalPhysioSessions,
         additionalGroupClass: additionalGroupClassSessions,
+        additionalSauna: additionalSaunaSessions,
+        additionalSteam: additionalSteamSessions,
         additionalInBody,
         additionalInvitations,
         additionalFreezeDays,
@@ -365,6 +377,8 @@ export async function POST(request: Request) {
             freeNutritionSessions: totalNutritionSessions,
             freePhysioSessions: totalPhysioSessions,
             freeGroupClassSessions: totalGroupClassSessions,
+            freeSaunaSessions: totalSaunaSessions,
+            freeSteamSessions: totalSteamSessions,
             inBodyScans: totalInBody,
             invitations: totalInvitations,
             remainingFreezeDays: totalFreezeDays,

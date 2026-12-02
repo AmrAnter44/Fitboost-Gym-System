@@ -354,6 +354,10 @@ export default function SettingsPage() {
     poolEnabled: true,
     padelEnabled: true,
     assessmentEnabled: true,
+    saunaEnabled: false,
+    saunaLimited: false,
+    steamEnabled: false,
+    steamLimited: false,
     lostFoundEnabled: true,
     mixedGymEnabled: false,
     gymName: '',
@@ -694,6 +698,8 @@ export default function SettingsPage() {
     { v: 'friend_referral', ar: 'إحالة صديق', en: 'Friend referral' },
     { v: 'suggestion', ar: 'اقتراح', en: 'Suggestion' },
     { v: 'renewal_no_followup', ar: 'تجديد بدون متابعة', en: 'Renewal (no follow-up)' },
+    { v: '__none__', ar: 'بدون مصدر (أعضاء ملهمش مصدر متسجل)', en: 'No source (members without a source)' },
+    { v: 'day_use', ar: 'داي يوز (فلوس الداي يوز المسجلة على السيلز)', en: 'Day use (day-use payments of the salesperson)' },
   ]
   //  تفعيل ميزة عمولة السيلز بالمصدر
   const salesCommissionBySourceEnabled = (serviceSettings as any).salesCommissionBySourceEnabled === true
@@ -704,9 +710,13 @@ export default function SettingsPage() {
     try { const arr = JSON.parse(raw); return new Set(Array.isArray(arr) ? arr.map((x: any) => String(x)) : COMMISSION_SOURCE_OPTIONS.map(o => o.v)) }
     catch { return new Set(COMMISSION_SOURCE_OPTIONS.map(o => o.v)) }
   })()
+  //  «بدون مصدر» بيتحسب افتراضيًا (حتى في القوايم المتسجلة قبل ما يتضاف) — بيتشال بعلامة '!__none__'
+  const isCommissionSourceOn = (key: string) =>
+    key === '__none__' ? !enabledCommissionSources.has('!__none__') : enabledCommissionSources.has(key)
   const toggleCommissionSource = (key: string) => {
     const next = new Set(enabledCommissionSources)
-    if (next.has(key)) next.delete(key); else next.add(key)
+    if (key === '__none__') { if (next.has('!__none__')) next.delete('!__none__'); else next.add('!__none__') }
+    else if (next.has(key)) next.delete(key); else next.add(key)
     updateSetting('salesCommissionSources', JSON.stringify(Array.from(next)))
   }
 
@@ -1255,6 +1265,8 @@ export default function SettingsPage() {
     { id: 'pool', name: t('settingsPage.services.pool.name'), desc: t('settingsPage.services.pool.desc') },
     { id: 'padel', name: t('settingsPage.services.padel.name'), desc: t('settingsPage.services.padel.desc') },
     { id: 'assessment', name: t('settingsPage.services.assessment.name'), desc: t('settingsPage.services.assessment.desc') },
+    { id: 'sauna', name: locale === 'ar' ? 'الساونا' : 'Sauna', desc: locale === 'ar' ? 'خدمة الساونا للأعضاء' : 'Sauna service for members', limitedKey: 'saunaLimited' },
+    { id: 'steam', name: locale === 'ar' ? 'الاستيم' : 'Steam', desc: locale === 'ar' ? 'خدمة الاستيم للأعضاء' : 'Steam room service for members', limitedKey: 'steamLimited' },
     { id: 'lostFound', name: locale === 'ar' ? 'المتعلقات المفقودة' : 'Lost & Found', desc: locale === 'ar' ? 'تسجيل الحاجات المفقودة اللي بتتلاقى في الجيم' : 'Track items found in the gym' },
     { id: 'mixedGym', name: locale === 'ar' ? 'جيم مكس (رجالة وسيدات)' : 'Mixed Gym', desc: locale === 'ar' ? 'يفعّل اختيار الجنس عند تسجيل العضو + تقرير إيرادات الرجالة والسيدات' : 'Gender field on sign-up + male/female revenue report' },
     { id: 'ptFreeze', name: locale === 'ar' ? 'فريز اشتراك PT' : 'PT Freeze', desc: locale === 'ar' ? 'السماح بتجميد اشتراك الـ PT لعدد أيام محدد ومدّ تاريخ الانتهاء.' : 'Freeze a PT subscription for a set number of days and extend expiry.' },
@@ -1417,7 +1429,8 @@ export default function SettingsPage() {
               <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-5">
                 <div className="grid gap-3">
                   {services.map((service) => (
-                    <div key={service.id} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-900/40 rounded-lg ring-1 ring-gray-200 dark:ring-gray-700">
+                    <div key={service.id} className="bg-gray-50 dark:bg-gray-900/40 rounded-lg ring-1 ring-gray-200 dark:ring-gray-700">
+                    <div className="flex items-center justify-between p-4">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-lg bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 flex items-center justify-center flex-shrink-0">
                           <svg {...stroke} className="w-5 h-5" aria-hidden="true">
@@ -1439,6 +1452,28 @@ export default function SettingsPage() {
                           <span className="toggle-thumb"></span>
                         </span>
                       </label>
+                    </div>
+                    {/* 🧖 ♨️ «محدودة بعدد في الباقة» — تظهر بس لما الخدمة متفعلة */}
+                    {'limitedKey' in service && service.limitedKey && (serviceSettings as any)[`${service.id}Enabled`] && (
+                      <label className="flex items-start gap-3 mx-4 mb-4 p-3 rounded-lg bg-white dark:bg-gray-800 ring-1 ring-gray-200 dark:ring-gray-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={!!(serviceSettings as any)[service.limitedKey]}
+                          onChange={() => updateSetting(service.limitedKey as string, !(serviceSettings as any)[service.limitedKey as string])}
+                          className="mt-0.5 w-4 h-4 accent-primary-600 cursor-pointer"
+                        />
+                        <span>
+                          <span className="block text-sm font-bold text-gray-900 dark:text-gray-100">
+                            {locale === 'ar' ? 'محدودة بعدد في الباقة' : 'Limited by package count'}
+                          </span>
+                          <span className="block text-xs text-gray-600 dark:text-gray-400 mt-0.5">
+                            {locale === 'ar'
+                              ? 'لو فعّلتها، هيظهر في الباقة خانة تكتب فيها عدد المرات، والرصيد يظهر في صفحة العضو والسكان.'
+                              : 'Adds a count field to packages; the balance shows on the member page and the scan.'}
+                          </span>
+                        </span>
+                      </label>
+                    )}
                     </div>
                   ))}
                 </div>
@@ -1724,7 +1759,7 @@ export default function SettingsPage() {
                 {salesCommissionBySourceEnabled && (
                 <div className="grid gap-3">
                   {COMMISSION_SOURCE_OPTIONS.map(opt => {
-                    const on = enabledCommissionSources.has(opt.v)
+                    const on = isCommissionSourceOn(opt.v)
                     return (
                       <div
                         key={opt.v}

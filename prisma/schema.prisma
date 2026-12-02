@@ -37,6 +37,8 @@ model Member {
   freePadelSessions       Int    @default(0)
   freeAssessmentSessions  Int    @default(0)
   freeMoreSessions        Int    @default(0)
+  freeSaunaSessions       Int    @default(0)  // 🧖 رصيد الساونا (لما تكون «محدودة» من الخدمات)
+  freeSteamSessions       Int    @default(0)  // ♨️ رصيد الاستيم (لما يكون «محدود» من الخدمات)
   remainingFreezeDays Int        @default(0)
   remainingCheckIns Int?         //  عدد الدخلات المتبقية — null = دخول غير محدود (اشتراك زمني عادي)
   subscriptionPrice Float
@@ -345,6 +347,8 @@ model Offer {
   freePadelSessions       Int      @default(0)
   freeAssessmentSessions  Int      @default(0)
   freeMoreSessions        Int      @default(0)
+  freeSaunaSessions       Int      @default(0)   // 🧖 عدد مرات الساونا في الباقة
+  freeSteamSessions       Int      @default(0)   // ♨️ عدد مرات الاستيم في الباقة
   nutritionPrice          Float?   @default(0)
   physioPrice             Float?   @default(0)
   groupClassPrice         Float?   @default(0)
@@ -1207,6 +1211,10 @@ model SystemSettings {
   poolEnabled           Boolean  @default(true)
   padelEnabled          Boolean  @default(true)
   assessmentEnabled     Boolean  @default(true)
+  saunaEnabled          Boolean  @default(false)  // 🧖 خدمة الساونا
+  saunaLimited          Boolean  @default(false)  // 🧖 الساونا محدودة بعدد في الباقة (رصيد عند العضو)
+  steamEnabled          Boolean  @default(false)  // ♨️ خدمة الاستيم
+  steamLimited          Boolean  @default(false)  // ♨️ الاستيم محدود بعدد في الباقة (رصيد عند العضو)
   lostFoundEnabled      Boolean  @default(true)
   pointsEnabled         Boolean  @default(true)
   mixedGymEnabled       Boolean  @default(false)  // 🚻 جيم مكس — يفعّل حقل الجنس عند تسجيل العضو

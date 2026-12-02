@@ -150,19 +150,11 @@ class WhatsAppSession {
     try {
       this._ensureAuthDir();
 
-      const { default: makeWASocket, useMultiFileAuthState, makeCacheableSignalKeyStore, fetchLatestBaileysVersion } = this.loadDeps();
+      const { default: makeWASocket, useMultiFileAuthState, makeCacheableSignalKeyStore } = this.loadDeps();
       const pino = require('pino');
       const logger = pino({ level: 'silent' });
 
-      let version = this._cachedVersion || this.BAILEYS_VERSION_FALLBACK;
-      if (!this._cachedVersion) {
-        try {
-          const result = await fetchLatestBaileysVersion();
-          version = result.version;
-          this._cachedVersion = version;  // نكاش عشان الـ reconnect الجاي يبقى فوري
-        } catch (e) {
-        }
-      }
+      const version = await this._resolveVersion();
 
       const { state, saveCreds } = await useMultiFileAuthState(this.authPath);
 
@@ -283,6 +275,8 @@ class WhatsAppSession {
           } else {
             //  أي سبب تاني (نت، سيرفر واتساب، timeout...) → نفضل نحاول: سريع الأول وبعدين كل دقيقة
             this._recordDisconnect(code, reason, 'network');
+            //  405 = الواتساب رافض رقم النسخة → نجيب رقم جديد قبل المحاولة الجاية بدل ما نلف بنفس الرقم المرفوض
+            if (code === 405) this._cachedVersion = null;
             this.reconnecting = true;
             this.reconnectCount++;
             this._api('update-session', { sessionIndex: idx, status: 'connecting' });
@@ -405,6 +399,28 @@ class WhatsAppSession {
     } finally {
       this.isInitializing = false;
     }
+  }
+
+  // ── رقم نسخة الواتساب ─────────────────────────────────────────────────────
+  //  الواتساب بيرفض (405) أي رقم نسخة قديم. الأول من موقع الواتساب نفسه (السيرفر لازم يوصله أصلاً)،
+  //  وبعدين GitHub. رقم احتياطي مابنكاشهوش — عشان المحاولة الجاية تجيب الرقم الصح.
+  async _resolveVersion() {
+    if (this._cachedVersion) return this._cachedVersion;
+    const deps = this.loadDeps();
+    const sources = [deps.fetchLatestWaWebVersion, deps.fetchLatestBaileysVersion].filter(f => typeof f === 'function');
+    let fallback = null;
+    for (const fetchVersion of sources) {
+      try {
+        const r = await fetchVersion({ timeout: 10000 });
+        if (r?.isLatest && Array.isArray(r.version)) {
+          this._cachedVersion = r.version;
+          return r.version;
+        }
+        if (!fallback && Array.isArray(r?.version)) fallback = r.version;
+      } catch {}
+    }
+    console.warn(`[WhatsApp:${this.sessionIndex}] couldn't fetch the current WhatsApp version — using a built-in one`);
+    return fallback || this.BAILEYS_VERSION_FALLBACK;
   }
 
   _closeSocket() {

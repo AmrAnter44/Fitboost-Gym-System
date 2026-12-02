@@ -560,6 +560,8 @@ function migrateDatabase(dbPath) {
       { col: 'freePadelSessions',       def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'freeAssessmentSessions',  def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'freeMoreSessions',        def: 'INTEGER NOT NULL DEFAULT 0' },
+      { col: 'freeSaunaSessions',       def: 'INTEGER NOT NULL DEFAULT 0' },
+      { col: 'freeSteamSessions',       def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'inBodyScans',             def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'invitations',             def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'points',                  def: 'INTEGER NOT NULL DEFAULT 0' },
@@ -722,6 +724,8 @@ function migrateDatabase(dbPath) {
       { col: 'minPrice',                def: 'REAL' },  // 💰 الحد الأدنى لسعر الاشتراك بعد الخصم
       { col: 'originalPrice',           def: 'REAL' },  // 🏷️ السعر قبل العرض (كان بكام)
       { col: 'maxCheckIns',             def: 'INTEGER NOT NULL DEFAULT 0' },  //  عدد حصص الدخول (0 = غير محدود)
+      { col: 'freeSaunaSessions',       def: 'INTEGER NOT NULL DEFAULT 0' },  // 🧖 ساونا في الباقة
+      { col: 'freeSteamSessions',       def: 'INTEGER NOT NULL DEFAULT 0' },  // ♨️ استيم في الباقة
     ];
     for (const { col, def } of offerCols) {
       if (!columnExists(db, 'Offer', col)) {
@@ -1943,6 +1947,10 @@ function migrateDatabase(dbPath) {
       { col: 'poolEnabled',          def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'padelEnabled',         def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'assessmentEnabled',    def: 'INTEGER NOT NULL DEFAULT 1' },
+      { col: 'saunaEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' },  // 🧖
+      { col: 'saunaLimited',         def: 'INTEGER NOT NULL DEFAULT 0' },
+      { col: 'steamEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' },  // ♨️
+      { col: 'steamLimited',         def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'lostFoundEnabled',     def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'pointsEnabled',        def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'pointsPerCheckIn',     def: 'INTEGER NOT NULL DEFAULT 1' },

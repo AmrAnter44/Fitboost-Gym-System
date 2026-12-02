@@ -75,6 +75,14 @@ export async function GET(request: Request) {
     const member = await findMemberByPhone(rawPhone).catch(() => null)
     const phones = phoneVariants(rawPhone)
 
+    //  📍 مصدر الليد (اللي اتختار وهو بيتضاف كزائر) — فورم العضو بياخده ديفولت
+    const lead = await prisma.visitor.findFirst({
+      where: { phone: { in: phones } },
+      orderBy: { createdAt: 'desc' },
+      select: { source: true, referrerMemberNumber: true },
+    }).catch(() => null)
+    const leadInfo = { visitorSource: lead?.source || null, visitorReferrerMemberNumber: lead?.referrerMemberNumber || null }
+
     // ابحث عن أي متابعة (archived أو غير archived) للزائر بأي صيغة من صيغ الموبايل
     // مع تفضيل المتابعة اللي ليها assignedTo، وإلا اللي ليها salesName
     const followUps = await prisma.followUp.findMany({
@@ -90,7 +98,7 @@ export async function GET(request: Request) {
     })
 
     if (followUps.length === 0) {
-      return NextResponse.json({ found: false, member }, { status: 200 })
+      return NextResponse.json({ found: false, member, ...leadInfo }, { status: 200 })
     }
 
     // الأولوية ١: أحدث متابعة عندها assignedStaff (FK محفوظ)
@@ -99,6 +107,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         found: true,
         member,
+        ...leadInfo,
         salesStaffId: withAssigned.assignedStaff.id,
         salesStaffName: withAssigned.assignedStaff.name,
         visitorName: withAssigned.visitor?.name || null,
@@ -123,6 +132,7 @@ export async function GET(request: Request) {
         return NextResponse.json({
           found: true,
           member,
+          ...leadInfo,
           salesStaffId: staff.id,
           salesStaffName: staff.name,
           visitorName: withSalesName.visitor?.name || null,
@@ -136,6 +146,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         found: true,
         member,
+        ...leadInfo,
         salesStaffId: null,
         salesStaffName: withSalesName.salesName.trim(),
         visitorName: withSalesName.visitor?.name || null,
@@ -149,6 +160,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       found: true,
       member,
+      ...leadInfo,
       salesStaffId: null,
       salesStaffName: null,
       visitorName: anyFollowUp.visitor?.name || null,

@@ -9,6 +9,10 @@ import { useServiceSettings } from '../contexts/ServiceSettingsContext'
 import { LoadingScreen } from './Spinner'
 import { useToast } from '../contexts/ToastContext'
 import OpenGateButton from './gates/OpenGateButton'
+import dynamicImport from 'next/dynamic'
+import { compressImage } from '../lib/imageCompress'
+
+const CameraModal = dynamicImport(() => import('./CameraModal'), { ssr: false })
 
 interface SearchResult {
   type: 'member' | 'pt'
@@ -244,6 +248,11 @@ export default function SearchModal() {
   const [searched, setSearched] = useState(false)
   const [lastSearchTime, setLastSearchTime] = useState<Date | null>(null)
   const [attendanceMessage, setAttendanceMessage] = useState<{type: 'success' | 'error', text: string, staff?: any} | null>(null)
+  //  📸 سيلفي حضور الموظف — نفس لوجيك صفحة الموظفين (لو «صورة عند الحضور» مفعّلة)
+  const [selfieTarget, setSelfieTarget] = useState<{ attendanceId: string, staffName: string } | null>(null)
+  //  ref عشان handleSearchById (useCallback) يقرا القيمة الحالية مش القديمة اللي قبل ما الإعدادات توصل
+  const requireSelfieRef = useRef(false)
+  requireSelfieRef.current = !!settings.requireSelfieOnCheckIn
   //  🧊 فك الفريز من نتيجة البحث
   const toast = useToast()
   const [unfreezeTarget, setUnfreezeTarget] = useState<{ id: string; name: string } | null>(null)
@@ -278,7 +287,7 @@ export default function SearchModal() {
   const audioContextRef = useRef<AudioContext | null>(null)
 
   const [invitationModal, setInvitationModal] = useState<{isOpen: boolean, memberId: string, memberName: string, memberSalesStaffId?: string | null}>({ isOpen: false, memberId: '', memberName: '' })
-  const [serviceModal, setServiceModal] = useState<{isOpen: boolean, type: 'freePT' | 'inBody' | 'nutrition' | 'physio' | 'groupClass', memberId: string, memberName: string}>({ isOpen: false, type: 'freePT', memberId: '', memberName: '' })
+  const [serviceModal, setServiceModal] = useState<{isOpen: boolean, type: 'freePT' | 'inBody' | 'nutrition' | 'physio' | 'groupClass' | 'sauna' | 'steam', memberId: string, memberName: string}>({ isOpen: false, type: 'freePT', memberId: '', memberName: '' })
 
   // Recent scans — كل سكان ناجح يفضل ظاهر دقيقة عشان لو 2 عملو سكان ورا بعض،
   // الريسبشن يقدر يشوف اللي قبل بعد ما الـ result الحالي يتبدّل
@@ -348,13 +357,38 @@ export default function SearchModal() {
   // Close modal on ESC
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      //  لو الكاميرا مفتوحة، ESC يقفلها هي بس (الكاميرا بتقفل نفسها) — مش البحث كله
+      if (e.key === 'Escape' && isOpen && !selfieTarget) {
         closeSearch()
       }
     }
     document.addEventListener('keydown', handleEsc)
     return () => document.removeEventListener('keydown', handleEsc)
-  }, [isOpen, closeSearch])
+  }, [isOpen, closeSearch, selfieTarget])
+
+  //  رفع السيلفي على سجل الحضور — لو فشل، الحضور نفسه اتسجل خلاص (زي صفحة الموظفين)
+  const handleSelfieCapture = async (file: File) => {
+    const target = selfieTarget
+    if (!target) return
+    try {
+      const compressed = await compressImage(file, 800, 0.8)
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = reject
+        reader.readAsDataURL(compressed)
+      })
+      await fetch('/api/attendance/upload-selfie', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attendanceId: target.attendanceId, image: base64 }),
+      })
+    } catch (error) {
+      console.error('Selfie upload error:', error)
+    } finally {
+      setSelfieTarget(null)
+    }
+  }
 
   const playSuccessSound = () => {
     try {
@@ -654,6 +688,10 @@ export default function SearchModal() {
             staff: data.staff
           })
           setTimeout(() => setAttendanceMessage(null), 5000)
+          //  السيلفي عند الحضور بس — مش عند الانصراف (نفس صفحة الموظفين)
+          if (requireSelfieRef.current && data.action === 'check-in' && data.attendance?.id) {
+            setSelfieTarget({ attendanceId: data.attendance.id, staffName: data.staffName || '' })
+          }
         } else {
           if (!silent) playAlarmSound()
           setAttendanceMessage({
@@ -1542,7 +1580,7 @@ export default function SearchModal() {
                                   today.setHours(0, 0, 0, 0)
                                   const startDate = result.data.startDate ? (() => { const d = new Date(result.data.startDate); d.setHours(0, 0, 0, 0); return d })() : null // 🗓️ باليوم مش بالساعة (البداية متخزنة 00:00 UTC = 3 الفجر عندنا)
                                   const hasStarted = !startDate || startDate <= today
-                                  return result.data.isActive && hasStarted && (result.data.invitations > 0 || result.data.freePTSessions > 0 || (settings.inBodyEnabled && result.data.inBodyScans > 0) || (settings.nutritionEnabled && result.data.freeNutritionSessions > 0) || (settings.physiotherapyEnabled && result.data.freePhysioSessions > 0) || (settings.groupClassEnabled && result.data.freeGroupClassSessions > 0))
+                                  return result.data.isActive && hasStarted && (result.data.invitations > 0 || result.data.freePTSessions > 0 || (settings.inBodyEnabled && result.data.inBodyScans > 0) || (settings.nutritionEnabled && result.data.freeNutritionSessions > 0) || (settings.physiotherapyEnabled && result.data.freePhysioSessions > 0) || (settings.groupClassEnabled && result.data.freeGroupClassSessions > 0) || (settings.saunaEnabled && settings.saunaLimited && result.data.freeSaunaSessions > 0) || (settings.steamEnabled && settings.steamLimited && result.data.freeSteamSessions > 0))
                                 })() && (
                                   <div className="mb-3 sm:mb-4 bg-gradient-to-r from-primary-50 to-pink-50 dark:from-primary-900/30 dark:to-pink-900/30 ring-1 ring-primary-400 dark:ring-primary-700 rounded-xl p-4 dark:border-gray-600 dark:bg-gray-700 dark:text-primary-contrast">
                                     <div className="flex items-center gap-2 mb-3">
@@ -1669,6 +1707,27 @@ export default function SearchModal() {
                                           </div>
                                         </div>
                                       )}
+
+                                      {/*  🧖 ♨️ الساونا والاستيم — بيظهروا بس لو الخدمة «محدودة» وليها رصيد */}
+                                      {([
+                                        { kind: 'sauna' as const, on: settings.saunaEnabled && settings.saunaLimited, left: Number(result.data.freeSaunaSessions) || 0, label: locale === 'ar' ? 'ساونا' : 'Sauna', ring: 'ring-orange-200', text: 'text-orange-600', btn: 'bg-orange-600 hover:bg-orange-700' },
+                                        { kind: 'steam' as const, on: settings.steamEnabled && settings.steamLimited, left: Number(result.data.freeSteamSessions) || 0, label: locale === 'ar' ? 'استيم' : 'Steam', ring: 'ring-sky-200', text: 'text-sky-600', btn: 'bg-sky-600 hover:bg-sky-700' },
+                                      ]).filter(s => s.on && s.left > 0).map(s => (
+                                        <div key={s.kind} data-service={s.kind} className={`bg-white dark:bg-gray-800 rounded-lg p-3 ring-1 ${s.ring}`}>
+                                          <div className="flex items-center justify-between mb-2">
+                                            <div>
+                                              <p className="text-xs text-gray-600 dark:text-gray-300">{s.label}</p>
+                                              <p className={`text-xl font-bold ${s.text}`}>{s.left}</p>
+                                            </div>
+                                            <button
+                                              onClick={() => setServiceModal({ isOpen: true, type: s.kind, memberId: result.data.id, memberName: result.data.name })}
+                                              className={`${s.btn} text-white px-3 py-1.5 rounded-lg text-xs font-bold`}
+                                            >
+                                              {t('search.deduct')}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
                                     </div>
                                   </div>
                                 )}
@@ -1774,6 +1833,16 @@ export default function SearchModal() {
         memberName={serviceModal.memberName}
         onClose={() => setServiceModal({ isOpen: false, type: 'freePT', memberId: '', memberName: '' })}
         onSuccess={() => refreshResults()}
+      />
+
+      {/*  📸 سيلفي حضور الموظف (تصوير تلقائي) — لو اتقفل من غير تصوير، الحضور بيفضل متسجل */}
+      <CameraModal
+        isOpen={!!selfieTarget}
+        autoCapture
+        autoCaptureSeconds={2}
+        title={locale === 'ar' ? `📸 ${selfieTarget?.staffName || 'سيلفي السكان'}` : `📸 ${selfieTarget?.staffName || 'Check-in selfie'}`}
+        onClose={() => setSelfieTarget(null)}
+        onCapture={handleSelfieCapture}
       />
 
       {unfreezeTarget && (

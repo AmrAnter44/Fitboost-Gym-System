@@ -110,15 +110,25 @@ export async function GET(request: Request) {
     //  لو مقفولة (الافتراضي) → كل المصادر تتحسب زي الأول (enabledCommissionSources = null).
     let enabledCommissionSources: Set<string> | null = null
     let commissionEnabledAt: Date | null = null //  الفلتر يطبّق بس على الإيصالات بعد التاريخ ده
+    let noSourceExcluded = false  //  «بدون مصدر» متشالة من القائمة؟ (افتراضيًا محسوبة)
+    let dayUseCounts = false      //  💰 فلوس الداي يوز تدخل في عمولة السيلز؟ (بس لو الميزة مفعّلة و«داي يوز» متعلّم)
     try {
       const s = await prisma.systemSettings.findUnique({ where: { id: 'singleton' }, select: { salesCommissionBySourceEnabled: true, salesCommissionBySourceEnabledAt: true, salesCommissionSources: true } as any })
       const featureOn = (s as any)?.salesCommissionBySourceEnabled === true
       const raw = (s as any)?.salesCommissionSources
-      if (featureOn && raw) {
-        const arr = JSON.parse(raw)
-        if (Array.isArray(arr)) enabledCommissionSources = new Set(arr.map((x: any) => String(x)))
+      if (featureOn) {
         const at = (s as any)?.salesCommissionBySourceEnabledAt
         if (at) commissionEnabledAt = new Date(at)
+        //  قائمة فاضية/مش متسجلة = الكل متعلّم (زي ما صفحة الإعدادات بتعرضها) → الداي يوز محسوب
+        dayUseCounts = true
+      }
+      if (featureOn && raw) {
+        const arr = JSON.parse(raw)
+        if (Array.isArray(arr)) {
+          enabledCommissionSources = new Set(arr.map((x: any) => String(x)))
+          noSourceExcluded = enabledCommissionSources.has('!__none__')
+          dayUseCounts = enabledCommissionSources.has('day_use')
+        }
       }
     } catch { /* عمود ممكن يكون لسه مش موجود — نعتبر الكل مفعّل */ }
     //  خريطة العضو → مصدره (عشان نفلتر تحصيله حسب المصادر المفعّلة)
@@ -128,7 +138,8 @@ export async function GET(request: Request) {
       if (!enabledCommissionSources) return true // الميزة مقفولة → كله يتحسب
       if (commissionEnabledAt && receiptDate < commissionEnabledAt) return true // إيصال قبل التفعيل → مايتأثرش
       const src = memberSourceMap.get(memberId)
-      return enabledCommissionSources.has(String(src || ''))
+      if (!src) return !noSourceExcluded //  عضو من غير مصدر → محسوب إلا لو «بدون مصدر» متشالة
+      return enabledCommissionSources.has(String(src))
     }
 
     // جلب إيصالات الشهر الحالي لأعضاء السيلز
@@ -177,7 +188,7 @@ export async function GET(request: Request) {
         isCancelled: false,
         createdAt: { gte: startOfMonth, lte: endOfMonth },
       },
-      select: { amount: true, dayUseId: true },
+      select: { amount: true, dayUseId: true, createdAt: true },
     })
     //  بناء map: dayUseId → salesStaffId
     const dayUseIds = dayUseReceipts.map(r => r.dayUseId!).filter(Boolean)
@@ -193,10 +204,15 @@ export async function GET(request: Request) {
     }
     //  جمع DayUse revenue حسب الـ sales staff
     const dayUseRevenueByStaff: Record<string, number> = {}
+    const dayUseCommissionByStaff: Record<string, number> = {} //  💰 الجزء اللي بيدخل العمولة (لو «داي يوز» متعلّم)
     for (const r of dayUseReceipts) {
       const staffId = r.dayUseId ? dayUseIdToSalesStaffId[r.dayUseId] : null
       if (staffId) {
         dayUseRevenueByStaff[staffId] = (dayUseRevenueByStaff[staffId] || 0) + r.amount
+        //  بيتحسب من يوم تفعيل الميزة بس — عشان مايأثرش على اللي فات
+        if (dayUseCounts && (!commissionEnabledAt || (r.createdAt as Date) >= commissionEnabledAt)) {
+          dayUseCommissionByStaff[staffId] = (dayUseCommissionByStaff[staffId] || 0) + r.amount
+        }
       }
     }
 
@@ -211,6 +227,7 @@ export async function GET(request: Request) {
 
     //  إجمالي تحصيل السيلز كله (أساس عمولة مدير السيلز)
     const totalCollectedAllStaff = salesMembers.reduce((sum, m) => sum + (memberRevenueMap[m.id] || 0), 0)
+      + Object.values(dayUseCommissionByStaff).reduce((a, b) => a + b, 0)
 
     // بناء النتيجة لكل موظف
     const result = allStaff.map(staff => {
@@ -224,7 +241,9 @@ export async function GET(request: Request) {
       //  (وبتعمل double-count لإيصالات الداي-يوز المربوطة بعضو). بنسيبه في الـ breakdown للعرض بس.
       const fromMembers = members.reduce((sum, m) => sum + (memberRevenueMap[m.id] || 0), 0)
       const fromDayUse = dayUseRevenueByStaff[staff.id] || 0
-      const collectedThisMonth = fromMembers
+      //  💰 لو «داي يوز» متعلّم في عمولة السيلز حسب المصدر → فلوس الداي يوز بتاعته تدخل في التحصيل والعمولة
+      const dayUseInCommission = dayUseCommissionByStaff[staff.id] || 0
+      const collectedThisMonth = fromMembers + dayUseInCommission
 
       //  📍 تفصيل التحصيل حسب مصدر العضو: كام عضو وفلوسهم كام لكل مصدر (واك إن/فيسبوك/...)
       const bySource = new Map<string, { count: number; revenue: number }>()
@@ -268,6 +287,7 @@ export async function GET(request: Request) {
         //  Breakdown — يساعد في التشخيص ولـ UI لو احتجنا
         collectedFromMembers: fromMembers,
         collectedFromDayUse: fromDayUse,
+        dayUseInCommission, //  الجزء من الداي يوز اللي دخل في التحصيل/العمولة
         leadsCount: leads.length,
         leads: leads.map(f => ({
           id: f.id,

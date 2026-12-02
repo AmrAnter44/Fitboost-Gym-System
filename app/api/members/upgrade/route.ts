@@ -234,6 +234,8 @@ export async function POST(request: Request) {
           freeNutritionSessions: newOffer.freeNutritionSessions, // REPLACE
           freePhysioSessions: newOffer.freePhysioSessions,   // REPLACE
           freeGroupClassSessions: newOffer.freeGroupClassSessions, // REPLACE
+          freeSaunaSessions: (newOffer as any).freeSaunaSessions || 0, // REPLACE 🧖
+          freeSteamSessions: (newOffer as any).freeSteamSessions || 0, // REPLACE ♨️
           inBodyScans: newOffer.inBodyScans,                 // REPLACE
           invitations: newOffer.invitations,                 // REPLACE
           remainingFreezeDays: newOffer.freezeDays,          // REPLACE

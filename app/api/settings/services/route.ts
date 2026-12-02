@@ -86,6 +86,7 @@ async function updateSettings(request: Request) {
     const validFields = [
       'nutritionEnabled', 'physiotherapyEnabled', 'groupClassEnabled',
       'spaEnabled', 'inBodyEnabled', 'poolEnabled', 'padelEnabled', 'assessmentEnabled', 'lostFoundEnabled', 'pointsEnabled',
+      'saunaEnabled', 'saunaLimited', 'steamEnabled', 'steamLimited', // 🧖 ♨️ الساونا والاستيم (+ محدود بالباقة)
       'mixedGymEnabled', 'gatesEnabled',
       'pointsPerCheckIn', 'pointsPerInvitation', 'pointsPerReferral',
       'pointsValueInEGP', 'pointsPerEGPSpent',

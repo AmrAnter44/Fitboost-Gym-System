@@ -1,6 +1,7 @@
 // 💼 اختيار أعضاء من غير سيلز وإرسالهم لسيلز معيّن (إدارة السيلز)
 //  GET  → الأعضاء اللي من غير سيلز
-//  POST { memberIds, salesStaffId } → يعيّن المختارين بس
+//  GET  ?fromStaffId=X → أعضاء سيلز معيّن (عشان تنقل بعضهم لسيلز تاني)
+//  POST { memberIds, salesStaffId, fromStaffId? } → يعيّن/ينقل المختارين بس
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { ASSIGN_CHUNK, ASSIGN_MAX, cleanIds, findActiveSales, guardSalesManager } from '../../../../lib/salesAssign'
@@ -14,9 +15,10 @@ export async function GET(request: Request) {
     const { error } = await guardSalesManager(request)
     if (error) return error
 
+    const fromStaffId = new URL(request.url).searchParams.get('fromStaffId')?.trim() || null
     const members = await prisma.member.findMany({
-      where: { salesStaffId: null },
-      select: { id: true, memberNumber: true, name: true, phone: true, isActive: true, expiryDate: true },
+      where: { salesStaffId: fromStaffId },
+      select: { id: true, memberNumber: true, name: true, phone: true, isActive: true, expiryDate: true, startDate: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     })
     return NextResponse.json({ members })
@@ -39,18 +41,24 @@ export async function POST(request: Request) {
     const staff = await findActiveSales(body?.salesStaffId)
     if (!staff) return NextResponse.json({ error: 'موظف السيلز مش موجود أو مش نشط' }, { status: 400 })
 
+    //  🔁 نقل من سيلز لسيلز: بناخد بس اللي لسه مع السيلز القديم (null = من غير سيلز زي الأول)
+    const fromStaffId: string | null = typeof body?.fromStaffId === 'string' && body.fromStaffId.trim() ? body.fromStaffId.trim() : null
+    if (fromStaffId && fromStaffId === staff.id) return NextResponse.json({ error: 'اختار سيلز مختلف عن اللي الأعضاء معاه' }, { status: 400 })
+    const fromStaff = fromStaffId ? await prisma.staff.findUnique({ where: { id: fromStaffId }, select: { id: true, name: true } }) : null
+    if (fromStaffId && !fromStaff) return NextResponse.json({ error: 'السيلز القديم مش موجود' }, { status: 400 })
+
     //  كله أو ولا حاجة: لو جزء فشل، مفيش عضو بيتنقل من غير متابعاته
     const movedIds = await prisma.$transaction(async (tx) => {
       const moved: string[] = []
       for (let i = 0; i < memberIds.length; i += ASSIGN_CHUNK) {
         //  اللي لسه من غير سيلز بس — لو حد وزّعه في الوقت ده مانخدوش من السيلز بتاعه
         const free = await tx.member.findMany({
-          where: { id: { in: memberIds.slice(i, i + ASSIGN_CHUNK) }, salesStaffId: null },
+          where: { id: { in: memberIds.slice(i, i + ASSIGN_CHUNK) }, salesStaffId: fromStaffId },
           select: { id: true, phone: true },
         })
         if (free.length === 0) continue
         const ids = free.map(m => m.id)
-        await tx.member.updateMany({ where: { id: { in: ids }, salesStaffId: null }, data: { salesStaffId: staff.id } })
+        await tx.member.updateMany({ where: { id: { in: ids }, salesStaffId: fromStaffId }, data: { salesStaffId: staff.id } })
         moved.push(...ids)
 
         //  متابعات العضو المفتوحة (متسجلة كـ Visitor بنفس التليفون) تروح لنفس السيلز — زي assign-single
@@ -72,7 +80,9 @@ export async function POST(request: Request) {
       createAuditLog({
         userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,
         action: 'UPDATE', resource: 'Member', resourceId: staff.id,
-        details: { operation: 'AssignMembersToSales', salesName: staff.name, count: movedIds.length },
+        details: fromStaff
+          ? { operation: 'TransferSelectedMembers', fromSalesName: fromStaff.name, salesName: staff.name, count: movedIds.length }
+          : { operation: 'AssignMembersToSales', salesName: staff.name, count: movedIds.length },
         ipAddress: getIpAddress(request), userAgent: getUserAgent(request), status: 'success',
       })
     }

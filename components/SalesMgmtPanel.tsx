@@ -6,16 +6,12 @@ import { useLanguage } from '../contexts/LanguageContext'
 import { useToast } from '../contexts/ToastContext'
 import SalesDistributionPanel from './SalesDistributionPanel'
 import AssignSelectedMembers from './AssignSelectedMembers'
+import SalesPerformanceTable from './SalesPerformanceTable'
 import { formatDateYMD } from '../lib/dateFormatter'
 import { leadSourceLabel, leadTypeLabel } from '../lib/leadLabels'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
-const iconSend = (
-  <svg {...stroke} className="w-5 h-5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
-  </svg>
-)
 const iconExchange = (
   <svg {...stroke} className="w-5 h-5" strokeLinecap="round" strokeLinejoin="round">
     <path d="M7 16V4M7 4 3 8M7 4l4 4M17 8v12M17 20l4-4M17 20l-4-4"/>
@@ -44,11 +40,6 @@ const iconWarning = (
     <path d="M12 9v4M12 17h.01"/>
   </svg>
 )
-const iconCheck = (
-  <svg {...stroke} className="w-4 h-4" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M5 13l4 4L19 7"/>
-  </svg>
-)
 const iconCheckLg = (
   <svg {...stroke} className="w-10 h-10" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="12" cy="12" r="9"/>
@@ -68,6 +59,7 @@ interface MovedMember {
   phone: string | null
   expiryDate: string | null
   salesName: string | null
+  fromSalesName?: string | null //  🔁 في النقل من سيلز لسيلز
 }
 
 interface MovedLead {
@@ -95,6 +87,12 @@ export default function SalesMgmtPanel() {
   const ar = locale === 'ar'
 
   const [staff, setStaff] = useState<SalesStaff[]>([])
+  //  🗂️ تقسيمة الصفحة: الوضع الحالي / توزيع / نقل بين السيلز — وجوّه «توزيع» تختار الطريقة
+  const [tab, setTab] = useState<'overview' | 'distribute' | 'transfer'>('overview')
+  const [method, setMethod] = useState<'quick' | 'filter' | 'manual'>('quick')
+  //  🔁 نقل: أعضاء بعينهم من سيلز لسيلز، أو كل اللي مع موظف
+  const [transferMode, setTransferMode] = useState<'pick' | 'all'>('pick')
+  const [pickFromId, setPickFromId] = useState('')
   const [loading, setLoading] = useState(true)
 
   // Unassigned state (توزيع حسب نوع الداتا + تعيين لموظف محدد)
@@ -142,7 +140,8 @@ export default function SalesMgmtPanel() {
       { header: ar ? 'رقم العضوية' : 'Member #', key: 'number', width: 14 },
       { header: ar ? 'رقم الهاتف' : 'Phone', key: 'phone', width: 18 },
       { header: ar ? 'تاريخ الانتهاء' : 'Expiry date', key: 'expiry', width: 16 },
-      { header: ar ? 'السيلز' : 'Sales', key: 'sales', width: 22 },
+      ...(lastMoved.some(m => m.fromSalesName) ? [{ header: ar ? 'كان مع' : 'Was with', key: 'from', width: 22 }] : []),
+      { header: ar ? (lastMoved.some(m => m.fromSalesName) ? 'اتنقل لـ' : 'السيلز') : 'Sales', key: 'sales', width: 22 },
     ]
     ws.getRow(1).font = { bold: true }
     for (const l of lastMovedLeads) {
@@ -161,6 +160,7 @@ export default function SalesMgmtPanel() {
         number: m.memberNumber ?? '',
         phone: m.phone || '',
         expiry: m.expiryDate ? formatDateYMD(m.expiryDate) : '',
+        from: m.fromSalesName || '',
         sales: m.salesName || (ar ? 'بدون سيلز' : 'No sales'),
       })
     }
@@ -326,17 +326,40 @@ export default function SalesMgmtPanel() {
         </div>
       )}
 
-      {/* ── قسم توزيع الغير مُسنَّدين (حسب نوع الداتا + توزيع بالتساوي أو لموظف محدد) ── */}
-      <div>
-        <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
-          <span className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 flex items-center justify-center">
-            {iconSend}
-          </span>
-          <span>{ar ? 'توزيع الغير مُسنَّدين' : 'Assign Unassigned'}</span>
-        </h2>
+      {/* ── التابات ── */}
+      <div role="tablist" aria-label={ar ? 'إدارة السيلز' : 'Sales management'} className="flex gap-2 flex-wrap border-b border-gray-200 dark:border-gray-700 pb-3">
+        {([
+          { k: 'overview' as const, label: ar ? 'الوضع الحالي' : 'Overview' },
+          { k: 'distribute' as const, label: ar ? 'توزيع' : 'Distribute' },
+          { k: 'transfer' as const, label: ar ? 'نقل بين السيلز' : 'Transfer' },
+        ]).map(t => (
+          <button
+            key={t.k}
+            type="button"
+            role="tab"
+            data-sales-tab={t.k}
+            aria-selected={tab === t.k}
+            onClick={() => setTab(t.k)}
+            className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${tab === t.k ? 'bg-primary-600 text-primary-contrast shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-        {/* بطاقات الإحصاء */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+      {/* ── 1) الوضع الحالي: اللي من غير سيلز + أداء السيلز ── */}
+      {tab === 'overview' && (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">{ar ? 'من غير سيلز' : 'Without a sales rep'}</h2>
+          {(unassigned.membersCount > 0 || unassigned.followUpsCount > 0 || unassigned.dayUseCount > 0 || unassigned.invitationCount > 0) && (
+            <button type="button" onClick={() => { setTab('distribute'); setMethod('quick') }}
+              className="text-sm font-bold px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-primary-contrast">
+              {ar ? 'وزّعهم ←' : 'Distribute them →'}
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 text-center">
             <p className="text-2xl font-bold text-yellow-600 dark:text-yellow-400">{unassigned.membersCount}</p>
             <p className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mt-1">{ar ? 'عضو بدون سيلز' : 'Unassigned Members'}</p>
@@ -354,7 +377,35 @@ export default function SalesMgmtPanel() {
             <p className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mt-1">{ar ? 'انفيتيشن بدون سيلز' : 'Unassigned Invitations'}</p>
           </div>
         </div>
+        <SalesPerformanceTable />
+      </div>
+      )}
 
+      {/* ── 2) توزيع: اختار الطريقة ── */}
+      {tab === 'distribute' && (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {([
+            { k: 'quick' as const, title: ar ? 'سريع' : 'Quick', desc: ar ? 'كل اللي من غير سيلز — بالتساوي أو لموظف واحد' : 'Everyone without a rep — evenly or to one person' },
+            { k: 'filter' as const, title: ar ? 'بالفلتر' : 'By filter', desc: ar ? 'مصدر وفترة وجندر وعدد — ونسبة لكل سيلز' : 'Source, period, gender, count — and a share per rep' },
+            { k: 'manual' as const, title: ar ? 'يدوي' : 'Manual', desc: ar ? 'اختار أعضاء أو ليدز بعينهم وابعتهم لسيلز' : 'Pick specific members or leads and send them' },
+          ]).map(m => (
+            <button
+              key={m.k}
+              type="button"
+              data-dist-method={m.k}
+              aria-pressed={method === m.k}
+              onClick={() => setMethod(m.k)}
+              className={`text-start rounded-xl p-4 ring-1 transition-all ${method === m.k ? 'bg-primary-50 dark:bg-primary-900/20 ring-2 ring-primary-500' : 'bg-white dark:bg-gray-800 ring-gray-200 dark:ring-gray-700 hover:ring-primary-300 dark:hover:ring-primary-700'}`}
+            >
+              <span className="block font-bold text-gray-900 dark:text-gray-100">{m.title}</span>
+              <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1">{m.desc}</span>
+            </button>
+          ))}
+        </div>
+
+      {method === 'quick' && (
+      <div>
         {(unassigned.membersCount > 0 || unassigned.followUpsCount > 0 || unassigned.dayUseCount > 0 || unassigned.invitationCount > 0) ? (
           <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5 shadow-sm space-y-4">
 
@@ -471,15 +522,11 @@ export default function SalesMgmtPanel() {
           </div>
         )}
       </div>
+      )}
 
-      {/* ── اختيار أعضاء أو ليدز بعينهم من غير سيلز وإرسالهم لسيلز ── */}
+      {/* ── يدوي: اختيار أعضاء أو ليدز بعينهم ── */}
+      {method === 'manual' && (
       <div>
-        <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
-          <span className="w-8 h-8 rounded-lg bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 flex items-center justify-center">
-            {iconCheck}
-          </span>
-          <span>{ar ? 'اختار أعضاء أو ليدز وابعتهم لسيلز' : 'Pick members or leads and send them to sales'}</span>
-        </h2>
         <AssignSelectedMembers
           staff={staff}
           onAssigned={(kind, moved) => {
@@ -495,20 +542,74 @@ export default function SalesMgmtPanel() {
           }}
         />
       </div>
+      )}
 
-      {/* ── قسم توزيع الليدز الكاستوم (مصدر + فترة + نسب) ── */}
+      {/* ── بالفلتر: مصدر + فترة + جندر + عدد + نسب ── */}
+      {method === 'filter' && (
       <div>
-        <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4">
-          {ar ? 'توزيع متقدّم بالمصدر والفترة' : 'Advanced distribution (by source & period)'}
-        </h2>
-        <SalesDistributionPanel showHeader={false} />
+        <SalesDistributionPanel showHeader={false} showPerformance={false} />
       </div>
+      )}
+      </div>
+      )}
 
-      {/* ── قسم نقل البيانات بين السيلز ── */}
-      <div>
-        <h2 className="text-lg font-bold text-gray-800 dark:text-gray-100 mb-4 flex items-center gap-2">
-           {ar ? 'نقل البيانات بين موظفي السيلز' : 'Transfer Data Between Sales Staff'}
-        </h2>
+      {/* ── 3) نقل البيانات بين السيلز ── */}
+      {tab === 'transfer' && (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {([
+            { k: 'pick' as const, title: ar ? 'أعضاء بعينهم' : 'Specific members', desc: ar ? 'اختار سيلز، علّم على أعضاء من عنده، وانقلهم لسيلز تاني' : 'Pick a rep, tick some of their members, move them to another rep' },
+            { k: 'all' as const, title: ar ? 'كل اللي مع موظف' : 'Everything from a rep', desc: ar ? 'كل الأعضاء أو المتابعات أو الداي يوز أو الدعوات مرة واحدة' : 'All members, follow-ups, day use or invitations at once' },
+          ]).map(m => (
+            <button
+              key={m.k}
+              type="button"
+              data-transfer-mode={m.k}
+              aria-pressed={transferMode === m.k}
+              onClick={() => setTransferMode(m.k)}
+              className={`text-start rounded-xl p-4 ring-1 transition-all ${transferMode === m.k ? 'bg-primary-50 dark:bg-primary-900/20 ring-2 ring-primary-500' : 'bg-white dark:bg-gray-800 ring-gray-200 dark:ring-gray-700 hover:ring-primary-300 dark:hover:ring-primary-700'}`}
+            >
+              <span className="block font-bold text-gray-900 dark:text-gray-100">{m.title}</span>
+              <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1">{m.desc}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* 🔁 أعضاء بعينهم: من سيلز → علّم → لسيلز تاني */}
+        {transferMode === 'pick' && (
+          <div className="space-y-3">
+            <label className="block">
+              <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{ar ? 'الأعضاء اللي مع' : 'Members of'}</span>
+              <select
+                data-pick-from
+                value={pickFromId}
+                onChange={e => setPickFromId(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm focus:outline-none focus:ring-2 focus:ring-primary-400"
+              >
+                <option value="">{ar ? '— اختار السيلز —' : '— Choose a rep —'}</option>
+                {staff.map(s => (
+                  <option key={s.staffId} value={s.staffId}>{s.name} ({ar ? 'معاه' : 'has'} {(s as any).assignedMembersCount ?? 0} {ar ? 'عضو' : 'members'})</option>
+                ))}
+              </select>
+            </label>
+            {pickFromId && (
+              <AssignSelectedMembers
+                staff={staff}
+                fromStaffId={pickFromId}
+                onAssigned={(_kind, moved) => {
+                  setLastMoved(moved)
+                  fetchStaff(true)
+                  for (const key of ['followups', 'visitors', 'visitors-followups', 'members', 'members-followups']) {
+                    queryClient.invalidateQueries({ queryKey: [key] })
+                  }
+                  window.dispatchEvent(new Event('sales-data-changed'))
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {transferMode === 'all' && (
         <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5 shadow-sm space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -693,7 +794,9 @@ export default function SalesMgmtPanel() {
             </div>
           )}
         </div>
+        )}
       </div>
+      )}
 
     </div>
   )

@@ -89,6 +89,8 @@ export const memberCreateSchema = z.object({
   freePoolSessions: optionalSafeNumber(0, 1000),
   freePadelSessions: optionalSafeNumber(0, 1000),
   freeAssessmentSessions: optionalSafeNumber(0, 1000),
+  freeSaunaSessions: optionalSafeNumber(0, 1000),
+  freeSteamSessions: optionalSafeNumber(0, 1000),
   invitations: optionalSafeNumber(0, 1000),
   remainingFreezeDays: optionalSafeNumber(0, 365),
   ptCommissionAmount: optionalSafeNumber(0, 1_000_000),

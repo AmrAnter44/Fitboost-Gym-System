@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     const user = await requireAnyPermissionFresh(request, ['canManageOffers', 'canAccessSettings'])
 
     const body = await request.json()
-    const { name, duration, price, minPrice, freePTSessions, freeNutritionSessions, freePhysioSessions, freeGroupClassSessions, freePoolSessions, freePadelSessions, freeAssessmentSessions, nutritionPrice, physioPrice, groupClassPrice, inBodyScans, invitations, freezeDays, maxCheckIns, ptCommission, icon, upgradeEligibilityDays, upgradePoints, allowedCheckInStart, allowedCheckInEnd } = body
+    const { name, duration, price, minPrice, freePTSessions, freeNutritionSessions, freePhysioSessions, freeGroupClassSessions, freePoolSessions, freePadelSessions, freeAssessmentSessions, freeSaunaSessions, freeSteamSessions, nutritionPrice, physioPrice, groupClassPrice, inBodyScans, invitations, freezeDays, maxCheckIns, ptCommission, icon, upgradeEligibilityDays, upgradePoints, allowedCheckInStart, allowedCheckInEnd } = body
 
     // التحقق من البيانات المطلوبة — المدة بالأيام بقت إجبارية
     if (!name || price === undefined) {
@@ -84,6 +84,8 @@ export async function POST(request: Request) {
         freePoolSessions: parseInt(freePoolSessions) || 0,
         freePadelSessions: parseInt(freePadelSessions) || 0,
         freeAssessmentSessions: parseInt(freeAssessmentSessions) || 0,
+        freeSaunaSessions: parseInt(freeSaunaSessions) || 0,
+        freeSteamSessions: parseInt(freeSteamSessions) || 0,
         nutritionPrice: parseFloat(nutritionPrice) || 0,
         physioPrice: parseFloat(physioPrice) || 0,
         groupClassPrice: parseFloat(groupClassPrice) || 0,
@@ -138,7 +140,7 @@ export async function PUT(request: Request) {
     const user = await requireAnyPermissionFresh(request, ['canManageOffers', 'canAccessSettings'])
 
     const body = await request.json()
-    const { id, name, duration, price, minPrice, freePTSessions, freeNutritionSessions, freePhysioSessions, freeGroupClassSessions, freePoolSessions, freePadelSessions, freeAssessmentSessions, nutritionPrice, physioPrice, groupClassPrice, inBodyScans, invitations, freezeDays, maxCheckIns, ptCommission, icon, isActive, upgradeEligibilityDays, upgradePoints, allowedCheckInStart, allowedCheckInEnd } = body
+    const { id, name, duration, price, minPrice, freePTSessions, freeNutritionSessions, freePhysioSessions, freeGroupClassSessions, freePoolSessions, freePadelSessions, freeAssessmentSessions, freeSaunaSessions, freeSteamSessions, nutritionPrice, physioPrice, groupClassPrice, inBodyScans, invitations, freezeDays, maxCheckIns, ptCommission, icon, isActive, upgradeEligibilityDays, upgradePoints, allowedCheckInStart, allowedCheckInEnd } = body
 
     if (!id) {
       return NextResponse.json(
@@ -171,6 +173,8 @@ export async function PUT(request: Request) {
         freePoolSessions: parseInt(freePoolSessions) || 0,
         freePadelSessions: parseInt(freePadelSessions) || 0,
         freeAssessmentSessions: parseInt(freeAssessmentSessions) || 0,
+        freeSaunaSessions: parseInt(freeSaunaSessions) || 0,
+        freeSteamSessions: parseInt(freeSteamSessions) || 0,
         nutritionPrice: parseFloat(nutritionPrice) || 0,
         physioPrice: parseFloat(physioPrice) || 0,
         groupClassPrice: parseFloat(groupClassPrice) || 0,

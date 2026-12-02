@@ -87,6 +87,8 @@ export async function POST(request: Request) {
         freePoolSessions: cap(m.freePoolSessions, full.freePoolSessions),
         freePadelSessions: cap(m.freePadelSessions, full.freePadelSessions),
         freeAssessmentSessions: cap(m.freeAssessmentSessions, full.freeAssessmentSessions),
+        freeSaunaSessions: cap((m as any).freeSaunaSessions, (full as any).freeSaunaSessions),
+        freeSteamSessions: cap((m as any).freeSteamSessions, (full as any).freeSteamSessions),
         inBodyScans: cap(m.inBodyScans, full.inBodyScans),
         invitations: cap(m.invitations, full.invitations),
         remainingFreezeDays: cap(m.remainingFreezeDays, full.freezeDays),
