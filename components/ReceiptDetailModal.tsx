@@ -355,6 +355,14 @@ export function ReceiptDetailModal({ receipt, onClose }: ReceiptDetailModalProps
                   </div>
                 )}
 
+                {/* 🧾 جزء من الباقي اتسقط (إسقاط مديونية — مش فلوس اتدفعت) */}
+                {Number(details.waivedAmount) > 0 && (
+                  <div data-waived className="flex justify-between py-1 border-b border-gray-200 dark:border-gray-700 text-sm">
+                    <span className="text-gray-600 dark:text-gray-300">{direction === 'rtl' ? 'اتسقط من الباقي' : 'Waived'}</span>
+                    <span className="font-bold text-gray-700 dark:text-gray-200">{details.waivedAmount} {t('common.currency')}</span>
+                  </div>
+                )}
+
                 <div className="py-1 border-b border-gray-200 dark:border-gray-700 text-sm">
                   <span className="text-gray-600 dark:text-gray-300 block mb-1">
                     {isMultiPayment ? t('receipts.detail.paymentMethods') : t('receipts.detail.paymentMethod')}

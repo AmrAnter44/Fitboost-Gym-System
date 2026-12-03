@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     //  isBack = باك فريز (تجميد بأثر رجعي لفترة غياب الميمبر من غير ما عمل فريز)
     //  backStartDate = تاريخ آخر حضور (بداية الغياب) — اختياري، للتسجيل بس
-    const { memberId, freezeDays, isBack, backStartDate } = body
+    const { memberId, freezeDays, isBack, backStartDate, startDate } = body
     const isBackFreeze = isBack === true
 
 
@@ -72,6 +72,36 @@ export async function POST(request: Request) {
       }, { status: 400 })
     }
 
+    //  🧊 الفريز المجدول: يوم البداية (YYYY-MM-DD) — فاضي أو النهاردة = يبدأ دلوقتي زي الأول
+    const todayMid = new Date(); todayMid.setHours(0, 0, 0, 0)
+    let scheduledStart: Date | null = null
+    if (!isBackFreeze && typeof startDate === 'string' && startDate.length === 10 && startDate[4] === '-' && startDate[7] === '-') {
+      const [sy, sm, sd] = startDate.split('-').map(Number)
+      const s = new Date(sy, sm - 1, sd, 0, 0, 0, 0)
+      if (s < todayMid) {
+        return NextResponse.json({ error: 'بداية الفريز لازم تكون النهاردة أو بعد كده (للأيام اللي فاتت استخدم الباك فريز)' }, { status: 400 })
+      }
+      const expMid = new Date(member.expiryDate); expMid.setHours(0, 0, 0, 0)
+      if (s > expMid) {
+        return NextResponse.json({ error: 'بداية الفريز بعد تاريخ انتهاء الاشتراك' }, { status: 400 })
+      }
+      if (s > todayMid) scheduledStart = s
+    }
+
+    //  مفيش فريزين فوق بعض: لو فيه فريز مجدول لسه مابدأش (أو شغال) لازم يتلغي الأول
+    if (!isBackFreeze) {
+      const pending = await prisma.freezeRequest.findFirst({
+        where: { memberId, status: 'approved', isBack: false, endDate: { gt: new Date() } } as any,
+        select: { startDate: true, endDate: true },
+      })
+      if (pending) {
+        const fmt = (d: Date) => new Date(d).toLocaleDateString('en-GB')
+        //  «لحد» = آخر يوم فريز (نهاية الطلب نفسها هي أول يوم رجوع)
+        const lastDay = new Date(pending.endDate); lastDay.setDate(lastDay.getDate() - 1)
+        return NextResponse.json({ error: `فيه فريز متسجّل للعضو من ${fmt(pending.startDate)} لحد ${fmt(lastDay)} — الغيه الأول` }, { status: 400 })
+      }
+    }
+
     // 6. حساب تاريخ الانتهاء الجديد
     const currentExpiryDate = new Date(member.expiryDate)
     const newExpiryDate = new Date(currentExpiryDate)
@@ -90,6 +120,11 @@ export async function POST(request: Request) {
       freezeEndDate = new Date() // النهاردة
       freezeStartDate = backStartDate ? new Date(backStartDate) : new Date(freezeEndDate)
       if (!backStartDate) freezeStartDate.setDate(freezeStartDate.getDate() - daysToFreeze)
+    } else if (scheduledStart) {
+      //  مجدول: من أول يوم البداية، ويخلص بعد عدد الأيام (من 4 لحد 9 = 6 أيام → يرجع يوم 10)
+      freezeStartDate = scheduledStart
+      freezeEndDate = new Date(scheduledStart)
+      freezeEndDate.setDate(freezeEndDate.getDate() + daysToFreeze)
     } else {
       freezeStartDate = new Date()
       freezeEndDate = new Date(freezeStartDate)
@@ -110,6 +145,8 @@ export async function POST(request: Request) {
         const today = new Date(); today.setHours(0, 0, 0, 0)
         const exp = new Date(newExpiryDate); exp.setHours(0, 0, 0, 0)
         memberData.isActive = exp >= today
+      } else if (scheduledStart) {
+        //  مجدول: العضو بيفضل داخل عادي لحد يوم البداية — بيتجمّد لوحده وقتها (lib/freezeSchedule)
       } else {
         memberData.isFrozen = true
         memberData.isActive = true
@@ -126,7 +163,7 @@ export async function POST(request: Request) {
           endDate: freezeEndDate,
           days: daysToFreeze,
           status: 'approved',
-          reason: isBackFreeze ? 'باك فريز — غياب بدون تجميد' : 'تجميد مباشر',
+          reason: isBackFreeze ? 'باك فريز — غياب بدون تجميد' : scheduledStart ? 'تجميد مجدول' : 'تجميد مباشر',
           isBack: isBackFreeze,
         } as any,
       })
@@ -136,7 +173,7 @@ export async function POST(request: Request) {
     createAuditLog({
       userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,
       action: 'UPDATE', resource: 'Member', resourceId: member.id,
-      details: { operation: isBackFreeze ? 'BackFreeze' : 'Freeze', memberNumber: member.memberNumber, memberName: member.name, freezeDays: daysToFreeze, oldExpiryDate: currentExpiryDate.toISOString().split('T')[0], newExpiryDate: newExpiryDate.toISOString().split('T')[0] },
+      details: { operation: isBackFreeze ? 'BackFreeze' : scheduledStart ? 'ScheduledFreeze' : 'Freeze', memberNumber: member.memberNumber, memberName: member.name, freezeDays: daysToFreeze, ...(scheduledStart ? { freezeStart: startDate, freezeEnd: freezeEndDate.toISOString().split('T')[0] } : {}), oldExpiryDate: currentExpiryDate.toISOString().split('T')[0], newExpiryDate: newExpiryDate.toISOString().split('T')[0] },
       ipAddress: getIpAddress(request), userAgent: getUserAgent(request), status: 'success'
     })
 
@@ -145,7 +182,10 @@ export async function POST(request: Request) {
       success: true,
       message: isBackFreeze
         ? `تم عمل باك فريز ومد الاشتراك ${daysToFreeze} يوم (فترة الغياب) بنجاح`
-        : `تم تجميد الاشتراك لمدة ${daysToFreeze} يوم بنجاح`,
+        : scheduledStart
+          ? `تم تسجيل فريز ${daysToFreeze} يوم يبدأ يوم ${startDate} — العضو يقدر يدخل عادي لحد كده`
+          : `تم تجميد الاشتراك لمدة ${daysToFreeze} يوم بنجاح`,
+      scheduled: !!scheduledStart,
       member: {
         id: updatedMember.id,
         name: updatedMember.name,

@@ -1503,6 +1503,14 @@ function ReceiptsPageContent() {
  </div>
  )}
 
+ {/* 🧾 إسقاط مديونية — المبلغ ده اتسقط مش اتدفع */}
+ {Number(details.waivedAmount) > 0 && !receipt.isCancelled && (
+ <div data-waived className="flex items-center justify-between bg-gray-50 dark:bg-gray-700/40 rounded-lg p-3">
+ <span className="text-gray-600 dark:text-gray-300 text-sm font-semibold">{direction === 'rtl' ? 'اتسقط من الباقي' : 'Waived'}</span>
+ <span className="font-bold text-gray-700 dark:text-gray-200">{Number(details.waivedAmount).toLocaleString()} {t('members.egp')}</span>
+ </div>
+ )}
+
  <div className="flex items-center justify-between">
  <span className="text-gray-500 dark:text-gray-400 text-sm">{t('receipts.table.paymentMethod')}</span>
  <span className="text-sm font-semibold text-gray-700 dark:text-gray-200">{getPaymentMethodLabel(receipt.paymentMethod, receipt.amount)}</span>

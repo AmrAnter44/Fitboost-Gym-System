@@ -61,6 +61,36 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'المديونية اتغيرت، حدّث الصفحة وحاول تاني' }, { status: 409 })
     }
 
+    //  🧾 آخر إيصال للعضو عليه باقي: نحدّث الباقي اللي مكتوب فيه، ونكتب إن المبلغ ده «اتسقط» (مش اتدفع).
+    //     المبلغ المدفوع ورقم الإيصال مابيتغيروش — ومفيش أي أثر على الإيرادات.
+    let receiptNumber: number | null = null
+    try {
+      const recent = await prisma.receipt.findMany({
+        where: { memberId, isCancelled: false },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, receiptNumber: true, itemDetails: true },
+        take: 30,
+      })
+      for (const r of recent) {
+        let d: any = {}
+        try { d = JSON.parse(r.itemDetails || '{}') } catch { continue }
+        const rem = Number(d.remainingAmount) || 0
+        if (rem <= 0) continue
+        const next = {
+          ...d,
+          remainingAmount: Math.max(0, Math.round((rem - amount) * 100) / 100),
+          waivedAmount: Math.round(((Number(d.waivedAmount) || 0) + Math.min(amount, rem)) * 100) / 100,
+          waivedAt: new Date().toISOString(),
+          waivedBy: user.name || user.email || null,
+        }
+        await prisma.receipt.update({ where: { id: r.id }, data: { itemDetails: JSON.stringify(next) } })
+        receiptNumber = r.receiptNumber
+        break
+      }
+    } catch (e) {
+      console.error('waive-remaining: receipt note failed', e) //  الإسقاط نفسه تم — ده تحديث عرض بس
+    }
+
     createAuditLog({
       userId: user.userId,
       userEmail: user.email,
@@ -77,13 +107,14 @@ export async function POST(request: Request) {
         previousRemaining,
         newRemaining,
         reason,
+        ...(receiptNumber != null ? { receiptNumber } : {}),
       },
       ipAddress: getIpAddress(request),
       userAgent: getUserAgent(request),
       status: 'success',
     })
 
-    return NextResponse.json({ success: true, previousRemaining, newRemaining })
+    return NextResponse.json({ success: true, previousRemaining, newRemaining, receiptNumber })
   } catch (error) {
     console.error('Error waiving member remaining:', error)
     return NextResponse.json({ error: 'فشل إسقاط المديونية' }, { status: 500 })

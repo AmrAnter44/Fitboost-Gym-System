@@ -102,6 +102,8 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
   const [addedTo, setAddedTo] = useState('')
   //  📅 أعضاء: الفترة على تاريخ الاشتراك ولا تاريخ الانتهاء
   const [dateField, setDateField] = useState<'start' | 'expiry'>('start')
+  //  🔥 «ترتيب: أولوية» للأعضاء: اللي انتهى امبارح الأول ونرجع لورا، وبعدهم النشطين اللي هيخلص الأقرب
+  const [priorityOrder, setPriorityOrder] = useState(false)
   const [shown, setShown] = useState(PAGE)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [salesId, setSalesId] = useState('')
@@ -147,7 +149,7 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
     const isNumber = /^\d+$/.test(digits)
     const dayStart = (ymd: string, add = 0) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d + add).getTime() }
 
-    return (items ?? []).filter(m => {
+    const list = (items ?? []).filter(m => {
       if (isLeads) {
         if (category !== 'all' && m.type !== category) return false
         if (source !== 'all' && leadSourceLabel(m.source || '', ar) !== source) return false
@@ -173,7 +175,18 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
       }
       return normalizeArabic(m.name).includes(text)
     })
-  }, [items, isLeads, search, category, source, addedFrom, addedTo, dateField, ar])
+    if (isLeads || !priorityOrder) return list
+    const today = new Date(); today.setHours(0, 0, 0, 0)
+    const t0 = today.getTime()
+    const exp = (m: Item) => (m.expiryDate ? new Date(m.expiryDate).getTime() : null)
+    return [...list].sort((a, b) => {
+      const ea = exp(a), eb = exp(b)
+      if (ea == null || eb == null) return ea === eb ? 0 : ea == null ? 1 : -1 //  من غير تاريخ تحت
+      const endedA = ea < t0, endedB = eb < t0
+      if (endedA !== endedB) return endedA ? -1 : 1 //  المنتهيين فوق
+      return endedA ? eb - ea : ea - eb //  منتهي: الأحدث انتهاءً الأول — نشط: الأقرب انتهاءً الأول
+    })
+  }, [items, isLeads, search, category, source, addedFrom, addedTo, dateField, priorityOrder, ar])
 
   const allSelected = filtered.length > 0 && filtered.every(m => selected.has(m.id))
   const hiddenSelected = useMemo(() => {
@@ -337,6 +350,24 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
         </div>
       )}
 
+      {/* 🔥 ترتيب بالأولوية (أعضاء) */}
+      {!isLeads && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-priority-order
+            aria-pressed={priorityOrder}
+            onClick={() => setPriorityOrder(v => !v)}
+            disabled={sending}
+            title={tr('اللي انتهى امبارح الأول وبعدين اللي قبله، وبعدهم النشطين اللي هيخلص الأقرب', 'Most recently expired first, then active members ending soonest')}
+            className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors ${priorityOrder ? 'bg-orange-500 text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.24 17 7.092 18.246 9.61 19 11 19 13a7 7 0 01-1.343 5.657z"/></svg>
+            {tr('ترتيب: أولوية', 'Sort: Priority')}
+          </button>
+        </div>
+      )}
+
       {/* تحديد الكل */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer text-sm font-bold text-gray-800 dark:text-gray-200">
@@ -373,7 +404,8 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
           const current = !isLeads && isCurrent(m)
           const sourceText = isLeads ? leadSourceLabel(m.source || '', ar) : ''
           const typeText = isLeads ? leadTypeLabel(m.type || '', ar) : ''
-          const date = isLeads ? m.addedAt : memberDate(m)
+          const showExpiry = !isLeads && (priorityOrder || dateField === 'expiry')
+          const date = isLeads ? m.addedAt : (showExpiry ? m.expiryDate : memberDate(m))
           return (
             <label
               key={m.id}
@@ -402,7 +434,7 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
                     ? (m.type === 'visitor' ? sourceText : typeText)
                     : current ? tr('نشط', 'Active') : tr('منتهي', 'Expired')}
                 </span>
-                {date && <span className="block text-xs text-gray-500 dark:text-gray-400">{!isLeads && (dateField === 'expiry' ? tr('ينتهي ', 'Ends ') : tr('اشترك ', 'Joined '))}{formatDateYMD(date)}</span>}
+                {date && <span className="block text-xs text-gray-500 dark:text-gray-400">{!isLeads && (showExpiry ? tr('ينتهي ', 'Ends ') : tr('اشترك ', 'Joined '))}{formatDateYMD(date)}</span>}
               </span>
             </label>
           )

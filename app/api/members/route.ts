@@ -16,6 +16,7 @@ import { processPaymentWithPoints } from '../../../lib/paymentProcessor'
 import { addPointsForPayment, addPoints } from '../../../lib/points'
 import { getNextReceiptNumber, runReceiptTransaction, PaymentValidationError } from '../../../lib/receiptHelpers'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../lib/auditLog'
+import { syncAllScheduledFreezes } from '../../../lib/freezeSchedule'
 import { memberCreateSchema, formatZodError } from '../../../lib/schemas/memberSchema'
 import { memberPhotoUrl } from '../../../lib/memberPhoto'
 import { sweepDuePendingRenewals } from '../../../lib/pendingRenewal'
@@ -127,28 +128,8 @@ export async function GET(request: Request) {
     if (needsHousekeeping) {
       lastHousekeepingAt = Date.now()
       const now = new Date()
-      // لو اشتراكهم لسه ساري → isActive: true
-      await prisma.member.updateMany({
-        where: {
-          isFrozen: true,
-          expiryDate: { gt: now },
-          freezeRequests: {
-            some: { status: 'approved', endDate: { lte: now } }
-          }
-        },
-        data: { isFrozen: false, isActive: true }
-      })
-      // لو اشتراكهم انتهى برضو → isActive: false
-      await prisma.member.updateMany({
-        where: {
-          isFrozen: true,
-          expiryDate: { lte: now },
-          freezeRequests: {
-            some: { status: 'approved', endDate: { lte: now } }
-          }
-        },
-        data: { isFrozen: false, isActive: false }
-      })
+      //  🧊 الفريز: يبدأ في ميعاده (الفريز المجدول) ويتفك لما يخلص — ومايتفكش لو فيه فريز تاني شغال
+      await syncAllScheduledFreezes()
 
       // ✅ مزامنة تلقائية: أي عضو غير مجمّد انتهى اشتراكه → isActive: false
       await prisma.member.updateMany({

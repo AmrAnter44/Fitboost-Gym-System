@@ -3,6 +3,7 @@ import { guard } from '../../../lib/routeGuard'
 import { prisma } from '../../../lib/prisma'
 import { addPoints } from '../../../lib/points'
 import { activatePendingRenewalForMember } from '../../../lib/pendingRenewal'
+import { syncMemberFreeze } from '../../../lib/freezeSchedule'
 
 // POST: تسجيل دخول عضو
 
@@ -39,6 +40,14 @@ export async function POST(request: Request) {
       const activated = await activatePendingRenewalForMember(memberId)
       if (activated) {
         const fresh = await prisma.member.findUnique({ where: { id: memberId } })
+        if (fresh) member = fresh
+      }
+    } catch { /* ignore */ }
+
+    //  🧊 الفريز المجدول: لو ميعاده جه (أو خلص) نظبط الحالة قبل ما نحكم على الدخول
+    try {
+      if (await syncMemberFreeze(member.id)) {
+        const fresh = await prisma.member.findUnique({ where: { id: member.id } })
         if (fresh) member = fresh
       }
     } catch { /* ignore */ }

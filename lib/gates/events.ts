@@ -6,6 +6,7 @@
 
 import { prisma } from '../prisma'
 import { evaluateEligibility } from './eligibility'
+import { syncMemberFreeze } from '../freezeSchedule'
 import { STAFF_EMPLOYEE_BASE } from './sync'
 
 /** فرق أقل من كده بين ساعة الجهاز والسيستم = عادي */
@@ -118,7 +119,11 @@ async function record(e: GateEntry): Promise<RecordResult> {
   const eventTime = realTime(deviceTime, e.clockOffsetMs, now)
   const base = { ...(id ? { id } : {}), gateId: e.gateId, employeeNo, eventTime, rawPayload: e.raw }
 
-  const member = await findMember(employeeNo)
+  let member = await findMember(employeeNo)
+  //  🧊 الفريز المجدول: نظبط حالته قبل ما البوابة تحكم عليه
+  if (member) {
+    try { if (await syncMemberFreeze(member.id)) member = await findMember(employeeNo) } catch { /* ignore */ }
+  }
   if (!member) {
     //  👔 الموظف: الباب بيفتح له والحدث بيتسجّل — من غير حضور (حضور الموظفين بالباركود زي ما هو)
     if (await isStaffNo(employeeNo)) {

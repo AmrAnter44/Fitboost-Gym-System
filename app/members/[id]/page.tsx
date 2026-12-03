@@ -393,6 +393,14 @@ export default function MemberDetailPage() {
  days: 0,
  reason: ''
  })
+ //  🧊 الفريز المجدول: يوم البداية (النهاردة افتراضي) — ونهايته محسوبة من عدد الأيام (من 4 لحد 9 = 6 أيام)
+ const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+ const todayYmd = ymdLocal(new Date())
+ const [freezeStart, setFreezeStart] = useState(todayYmd)
+ const addDaysYmd = (ymd: string, n: number) => { const [y, m, d] = ymd.split('-').map(Number); return ymdLocal(new Date(y, m - 1, d + n)) }
+ const daysBetweenYmd = (a: string, b: string) => { const [y1, m1, d1] = a.split('-').map(Number); const [y2, m2, d2] = b.split('-').map(Number); return Math.round((new Date(y2, m2 - 1, d2).getTime() - new Date(y1, m1 - 1, d1).getTime()) / 86400000) }
+ const freezeScheduled = freezeStart > todayYmd
+ const freezeEndYmd = freezeData.days > 0 ? addDaysYmd(freezeStart || todayYmd, freezeData.days - 1) : ''
  //  🥋 تجميد الـ PT مع العضوية (لو العضو مشترك PT وخاصية فريز الـ PT مفعّلة)
  const [freezePTToo, setFreezePTToo] = useState(false)
 
@@ -1885,7 +1893,8 @@ export default function MemberDetailPage() {
  headers: { 'Content-Type': 'application/json' },
  body: JSON.stringify({
  memberId: member.id,
- freezeDays: freezeData.days
+ freezeDays: freezeData.days,
+ ...(freezeScheduled ? { startDate: freezeStart } : {})
  })
  })
 
@@ -1894,7 +1903,7 @@ export default function MemberDetailPage() {
  if (response.ok) {
  //  🥋 تجميد الـ PT كمان لو المستخدم اختار كده والعضو مشترك PT
  let ptMsg = ''
- if (freezePTToo && ptSubscription?.ptNumber) {
+ if (freezePTToo && ptSubscription?.ptNumber && !freezeScheduled) {
  try {
  const ptRes = await fetch('/api/pt/freeze', {
  method: 'POST',
@@ -1905,9 +1914,12 @@ export default function MemberDetailPage() {
  else { const e = await ptRes.json().catch(() => ({})); toast.error(e.error || tr('فشل تجميد الـ PT', 'Failed to freeze PT')) }
  } catch { toast.error(tr('فشل تجميد الـ PT', 'Failed to freeze PT')) }
  }
- toast.success(tr(`تم تجميد الاشتراك${ptMsg} لمدة ${freezeData.days} يوم بنجاح`, `Subscription${ptMsg} frozen for ${freezeData.days} days`))
+ toast.success(result.scheduled
+ ? tr(`تم تسجيل فريز ${freezeData.days} يوم من ${freezeStart} لحد ${freezeEndYmd} — العضو يقدر يدخل عادي لحد يوم البداية`, `Freeze of ${freezeData.days} days scheduled from ${freezeStart} to ${freezeEndYmd}`)
+ : tr(`تم تجميد الاشتراك${ptMsg} لمدة ${freezeData.days} يوم بنجاح`, `Subscription${ptMsg} frozen for ${freezeData.days} days`))
 
  setFreezeData({ days: 0, reason: '' })
+ setFreezeStart(todayYmd)
  setFreezePTToo(false)
  setActiveModal(null)
  fetchMember()
@@ -3348,7 +3360,7 @@ export default function MemberDetailPage() {
  ) : (
  <div className="grid grid-cols-2 gap-1.5">
  <button
- onClick={() => setActiveModal('freeze')}
+ onClick={() => { setFreezeStart(ymdLocal(new Date())); setActiveModal('freeze') }}
  disabled={!member.expiryDate || loading || (member.remainingFreezeDays ?? 0) <= 0}
  className="bg-cyan-600 text-white text-xs font-bold py-2 rounded-lg hover:bg-cyan-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors duration-200"
  >
@@ -4751,8 +4763,41 @@ export default function MemberDetailPage() {
  </p>
  </div>
 
+ {/* 🧊 من / لحد — الفريز ممكن يبدأ بعد كده (مثلاً العضو عايز يبدأ بعد بكره) */}
+ <div className="grid grid-cols-2 gap-3">
+ <label className="block">
+ <span className="block text-sm font-medium mb-2 dark:text-white">{tr('يبدأ من', 'Starts on')}</span>
+ <input
+ type="date"
+ data-freeze-start
+ value={freezeStart}
+ min={todayYmd}
+ max={member.expiryDate ? ymdLocal(new Date(member.expiryDate)) : undefined}
+ onChange={(e) => setFreezeStart(e.target.value || todayYmd)}
+ className="w-full px-3 py-2.5 border border-gray-300 rounded-lg dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+ />
+ </label>
+ <label className="block">
+ <span className="block text-sm font-medium mb-2 dark:text-white">{tr('لحد (آخر يوم فريز)', 'Until (last frozen day)')}</span>
+ <input
+ type="date"
+ data-freeze-end
+ value={freezeEndYmd}
+ min={freezeStart}
+ max={addDaysYmd(freezeStart, Math.max(0, member.remainingFreezeDays - 1))}
+ onChange={(e) => { const v = e.target.value; if (v) setFreezeData({ ...freezeData, days: Math.max(0, daysBetweenYmd(freezeStart, v) + 1) }) }}
+ className="w-full px-3 py-2.5 border border-gray-300 rounded-lg dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+ />
+ </label>
+ </div>
+ {freezeScheduled && (
+ <p data-freeze-scheduled-note className="text-xs font-bold text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-900/20 rounded-lg p-2.5">
+ {tr(`الفريز هيبدأ يوم ${freezeStart} — العضو يقدر يدخل عادي لحد كده، وبيتجمّد لوحده أول ما ييجي اليوم ده.`, `Freeze starts on ${freezeStart}. The member can enter normally until then.`)}
+ </p>
+ )}
+
  {/* 🥋 خيار تجميد الـ PT كمان — يظهر لو العضو مشترك PT وخاصية فريز الـ PT مفعّلة */}
- {ptSubscription?.ptNumber && settings.ptFreezeEnabled && (
+ {ptSubscription?.ptNumber && settings.ptFreezeEnabled && !freezeScheduled && (
  <label className="flex items-center gap-3 p-3 rounded-lg bg-teal-50 dark:bg-teal-900/20 ring-1 ring-teal-200 dark:ring-teal-800 cursor-pointer">
  <input
  type="checkbox"

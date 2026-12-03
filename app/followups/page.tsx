@@ -1618,6 +1618,17 @@ function FollowUpsPageContent() {
         return matchesSearch && matchesId && matchesResult && matchesContacted && matchesPriority && matchesSource && matchesGender && matchesSocial && matchesSales && matchesAssignedStaff && matchesDateRange && matchesVisitorAdded(fu)
       })
       .sort((a, b) => {
+        //  👤 فلتر «زوار»: اللي محدش كلّمه فوق — بالزرار الأحدث إضافة الأول (اللي اتضاف امبارح)،
+        //     ومن غير الزرار الأقدم الأول (اللي بقاله فترة ومحدش كلّمه). اللي اتكلموا تحت بالترتيب العادي.
+        if (sourceFilter === 'visitors') {
+          const ca = !!a.contacted, cb = !!b.contacted
+          if (ca !== cb) return ca ? 1 : -1
+          if (!ca) {
+            const ta = new Date(a.visitor.createdAt || a.createdAt).getTime()
+            const tb = new Date(b.visitor.createdAt || b.createdAt).getTime()
+            if (ta !== tb) return expiryPriority ? tb - ta : ta - tb
+          }
+        }
         if (expiryPriority) {
           const ea = getMemberExpiry(a), eb = getMemberExpiry(b)
           if (sourceFilter === 'expiring-member' || sourceFilter === 'expiring-today') {
@@ -3218,7 +3229,9 @@ function FollowUpsPageContent() {
               data-expiry-priority
               aria-pressed={expiryPriority}
               onClick={() => setExpiryPriority(v => !v)}
-              title={direction === 'rtl' ? 'اللي انتهى امبارح الأول وبعدين اللي قبله' : 'Most recently expired first'}
+              title={sourceFilter === 'visitors'
+                ? (direction === 'rtl' ? 'اللي اتضاف أحدث ومحدش كلّمه الأول' : 'Newest uncontacted leads first')
+                : (direction === 'rtl' ? 'اللي انتهى امبارح الأول وبعدين اللي قبله' : 'Most recently expired first')}
               className={`px-3 py-1.5 rounded-lg font-medium text-xs sm:text-sm transition-colors duration-200 inline-flex items-center gap-1.5 ${
                 expiryPriority ? 'bg-orange-500 text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'
               }`}
