@@ -108,6 +108,44 @@ export async function GET(request: Request) {
   }
 }
 
+//  🔄 «تحديث لآخر رقم» من فورم إضافة العضو: يدوّر على أكبر رقم عضوية متسجل،
+//  ويخلّي العدّاد = الرقم اللي بعده (من غير ما حد يروح للإعدادات)
+export async function PATCH(request: Request) {
+  try {
+    await requirePermission(request, 'canCreateMembers')
+
+    const rows = await prisma.member.findMany({
+      where: { memberNumber: { not: null } },
+      select: { memberNumber: true },
+    })
+    let last = 0
+    for (const r of rows) {
+      const v = String(r.memberNumber ?? '').trim()
+      if (!/^\d+$/.test(v)) continue //  أرقام بس (من غير حروف)
+      const n = parseInt(v, 10)
+      if (n > last) last = n
+    }
+    const nextNumber = last + 1
+
+    await prisma.memberCounter.upsert({
+      where: { id: 1 },
+      update: { current: nextNumber },
+      create: { id: 1, current: nextNumber },
+    })
+
+    return NextResponse.json({ success: true, lastNumber: last, nextNumber })
+  } catch (error: any) {
+    console.error('❌ Error syncing member counter:', error)
+    if (error.message === 'Unauthorized') {
+      return NextResponse.json({ error: 'يجب تسجيل الدخول أولاً' }, { status: 401 })
+    }
+    if (error.message?.includes('Forbidden')) {
+      return NextResponse.json({ error: 'ليس لديك صلاحية إضافة أعضاء' }, { status: 403 })
+    }
+    return NextResponse.json({ error: 'فشل تحديث رقم العضوية' }, { status: 500 })
+  }
+}
+
 // ✅ تحديث رقم البداية من الإعدادات
 export async function POST(request: Request) {
   try {

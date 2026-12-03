@@ -1947,10 +1947,11 @@ function migrateDatabase(dbPath) {
       { col: 'poolEnabled',          def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'padelEnabled',         def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'assessmentEnabled',    def: 'INTEGER NOT NULL DEFAULT 1' },
-      { col: 'saunaEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' },  // 🧖
-      { col: 'saunaLimited',         def: 'INTEGER NOT NULL DEFAULT 0' },
-      { col: 'steamEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' },  // ♨️
-      { col: 'steamLimited',         def: 'INTEGER NOT NULL DEFAULT 0' },
+      //  BOOLEAN زي السكيما بالظبط — عشان prisma مايعيدش بناء جدول الإعدادات
+      { col: 'saunaEnabled',         def: 'BOOLEAN NOT NULL DEFAULT false' },  // 🧖
+      { col: 'saunaLimited',         def: 'BOOLEAN NOT NULL DEFAULT false' },
+      { col: 'steamEnabled',         def: 'BOOLEAN NOT NULL DEFAULT false' },  // ♨️
+      { col: 'steamLimited',         def: 'BOOLEAN NOT NULL DEFAULT false' },
       { col: 'lostFoundEnabled',     def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'pointsEnabled',        def: 'INTEGER NOT NULL DEFAULT 1' },
       { col: 'pointsPerCheckIn',     def: 'INTEGER NOT NULL DEFAULT 1' },

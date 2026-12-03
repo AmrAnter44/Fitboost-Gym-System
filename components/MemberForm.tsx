@@ -363,12 +363,29 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
     return () => clearTimeout(timeoutId)
   }, [formData.referralMemberNumber, t])
 
-  const handleOtherChange = (checked: boolean) => {
-    setFormData(prev => ({
-      ...prev,
-      isOther: checked,
-      memberNumber: checked ? '' : (nextMemberNumber?.toString() || '')
-    }))
+  //  🔄 «تحديث لآخر رقم»: يجيب أكبر رقم عضوية متسجل + 1 ويظبط العدّاد عليه
+  const [syncingNumber, setSyncingNumber] = useState(false)
+  const syncToLastNumber = async () => {
+    if (syncingNumber) return
+    setSyncingNumber(true)
+    try {
+      const res = await fetch('/api/members/next-number', { method: 'PATCH' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.nextNumber == null) {
+        toast.error(data.error || tr('فشل تحديث رقم العضوية', 'Failed to update the member number'))
+        return
+      }
+      const nextStr = String(data.nextNumber)
+      setNextMemberNumber(nextStr)
+      setFormData(prev => ({ ...prev, isOther: false, memberNumber: nextStr }))
+      toast.success(data.lastNumber > 0
+        ? tr(`آخر رقم متسجل ${data.lastNumber} — الرقم الجديد ${nextStr}`, `Last number ${data.lastNumber} — new number ${nextStr}`)
+        : tr(`مفيش أرقام متسجلة — الرقم الجديد ${nextStr}`, `No numbers yet — new number ${nextStr}`))
+    } catch {
+      toast.error(tr('مشكلة في الاتصال', 'Connection problem'))
+    } finally {
+      setSyncingNumber(false)
+    }
   }
 
   const calculateExpiryFromMonths = (months: number) => {
@@ -755,15 +772,17 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
             <label className="block text-sm font-bold text-gray-700 dark:text-gray-300">
               {t('members.membershipNumber')} {!formData.isOther && '*'}
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={formData.isOther}
-                onChange={(e) => handleOtherChange(e.target.checked)}
-                className="w-4 h-4 rounded border-gray-300 dark:border-gray-600"
-              />
-              <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{t('members.form.otherNoNumber')}</span>
-            </label>
+            <button
+              type="button"
+              data-sync-member-number
+              onClick={syncToLastNumber}
+              disabled={syncingNumber}
+              title={tr('يدوّر على آخر رقم عضوية متسجل ويحط الرقم اللي بعده', 'Finds the last member number and uses the next one')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-60 transition-colors"
+            >
+              <svg className={`w-3.5 h-3.5 ${syncingNumber ? 'animate-spin' : ''}`} {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
+              {syncingNumber ? tr('جاري التحديث...', 'Updating...') : tr('تحديث لآخر رقم', 'Use last number + 1')}
+            </button>
           </div>
 
           {formData.isOther ? (
