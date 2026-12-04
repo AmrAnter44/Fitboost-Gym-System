@@ -257,7 +257,15 @@ function MembersPageContent() {
   const debouncedSearchId = useDebounce(searchId, 300)
 
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'expired' | 'expiring-soon' | 'expiring-today' | 'expiring-tomorrow' | 'has-remaining' | 'other' | 'banned' | 'no-coach'>('all')
-  const [filterPackage, setFilterPackage] = useState<'all' | 'month' | '3-months' | '6-months' | 'year'>('all')
+  //  📦 فلتر الباقة: 'all' | id الباقة | '__none__' (من غير باقة محددة)
+  const [filterPackage, setFilterPackage] = useState<string>('all')
+  //  الباقات بأسمائها (كلها حتى الموقوفة — عشان الأعضاء القدام اللي واخدينها)
+  const [packageOffers, setPackageOffers] = useState<{ id: string; name: string }[]>([])
+  useEffect(() => {
+    fetchOffers()
+      .then(list => setPackageOffers(list.map((o: any) => ({ id: o.id, name: o.name })).filter((o: any) => o.id && o.name)))
+      .catch(() => {})
+  }, [])
   const [filterSalesId, setFilterSalesId] = useState<string>('all') // فلتر السيلز ('all' / '__none__' / staff.id)
   const [filterCoachId, setFilterCoachId] = useState<string>('all') // ‍ فلتر الكوتش ('all' / '__none__' / staff.id)
   const [filterGender, setFilterGender] = useState<'all' | 'male' | 'female' | 'unknown'>('all') // 🚻 فلتر الجندر (جيم مكس)
@@ -412,23 +420,12 @@ function MembersPageContent() {
     }
 
     if (filterPackage !== 'all') {
+      const known = new Set(packageOffers.map(o => o.id))
       filtered = filtered.filter((member) => {
-        if (!member.startDate || !member.expiryDate) return false
-
-        const start = new Date(member.startDate)
-        const expiry = new Date(member.expiryDate)
-        const diffDays = Math.round((expiry.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-
-        if (filterPackage === 'month') {
-          return diffDays >= 25 && diffDays <= 35
-        } else if (filterPackage === '3-months') {
-          return diffDays >= 85 && diffDays <= 95
-        } else if (filterPackage === '6-months') {
-          return diffDays >= 165 && diffDays <= 195
-        } else if (filterPackage === 'year') {
-          return diffDays >= 330 && diffDays <= 395
-        }
-        return true
+        const offerId = (member as any).offerId as string | null | undefined
+        //  من غير باقة محددة = اتسجّل من غير باقة أو باقته اتمسحت
+        if (filterPackage === '__none__') return !offerId || !known.has(offerId)
+        return offerId === filterPackage
       })
     }
 
@@ -518,7 +515,7 @@ function MembersPageContent() {
     })
 
     return sorted
-  }, [debouncedSearch, debouncedSearchId, filterStatus, filterPackage, filterSalesId, filterCoachId, filterGender, filterSubFrom, filterSubTo, filterSubKind, filterExpFrom, filterExpTo, socialFilter, membersData])
+  }, [debouncedSearch, debouncedSearchId, filterStatus, filterPackage, filterSalesId, filterCoachId, filterGender, filterSubFrom, filterSubTo, filterSubKind, filterExpFrom, filterExpTo, socialFilter, membersData, packageOffers])
 
   // جلب المحظورين عند التحميل (لو عنده صلاحية)
   useEffect(() => {
@@ -921,32 +918,20 @@ function MembersPageContent() {
     hasRemaining: membersData.filter(m => m.remainingAmount > 0).length,
     other: membersData.filter(m => m.memberNumber === null).length,
     noCoach: membersData.filter(m => !((m as any).coachId)).length, //  أعضاء بدون كوتش
-    packageMonth: membersData.filter(m => {
-      if (!filterByStatus(m)) return false
-      if (!m.startDate || !m.expiryDate) return false
-      const diffDays = Math.round((new Date(m.expiryDate).getTime() - new Date(m.startDate).getTime()) / (1000 * 60 * 60 * 24))
-      return diffDays >= 25 && diffDays <= 35
-    }).length,
-    package3Months: membersData.filter(m => {
-      if (!filterByStatus(m)) return false
-      if (!m.startDate || !m.expiryDate) return false
-      const diffDays = Math.round((new Date(m.expiryDate).getTime() - new Date(m.startDate).getTime()) / (1000 * 60 * 60 * 24))
-      return diffDays >= 85 && diffDays <= 95
-    }).length,
-    package6Months: membersData.filter(m => {
-      if (!filterByStatus(m)) return false
-      if (!m.startDate || !m.expiryDate) return false
-      const diffDays = Math.round((new Date(m.expiryDate).getTime() - new Date(m.startDate).getTime()) / (1000 * 60 * 60 * 24))
-      return diffDays >= 165 && diffDays <= 195
-    }).length,
-    packageYear: membersData.filter(m => {
-      if (!filterByStatus(m)) return false
-      if (!m.startDate || !m.expiryDate) return false
-      const diffDays = Math.round((new Date(m.expiryDate).getTime() - new Date(m.startDate).getTime()) / (1000 * 60 * 60 * 24))
-      return diffDays >= 330 && diffDays <= 395
-    }).length
+    //  📦 عدد الأعضاء في كل باقة (بالحالة المختارة) — المفتاح id الباقة، و'__none__' للي من غير باقة
+    packageCounts: (() => {
+      const known = new Set(packageOffers.map(o => o.id))
+      const counts = new Map<string, number>()
+      for (const m of membersData) {
+        if (!filterByStatus(m)) continue
+        const id = (m as any).offerId as string | null | undefined
+        const key = id && known.has(id) ? id : '__none__'
+        counts.set(key, (counts.get(key) || 0) + 1)
+      }
+      return counts
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [membersData, filterStatus])
+  }), [membersData, filterStatus, packageOffers])
 
   // جلب المحظورين
   const fetchBannedMembers = async () => {
@@ -1043,28 +1028,75 @@ function MembersPageContent() {
     URL.revokeObjectURL(url)
   }
 
-  // تصدير CSV
-  const exportToCSV = () => {
-    const headers = locale === 'ar'
-      ? ['رقم العضو', 'الاسم', 'الهاتف', 'الحالة', 'تاريخ البداية', 'تاريخ الانتهاء', 'المبلغ المدفوع', 'المبلغ المتبقي', 'مجمد']
-      : ['Member #', 'Name', 'Phone', 'Status', 'Start date', 'End date', 'Paid', 'Remaining', 'Frozen']
-    const rows = filteredMembers.map(m => [
-      m.memberNumber ?? 'Other',
-      m.name,
-      m.phone,
-      m.isActive ? tr('نشط', 'Active') : tr('منتهي', 'Expired'),
-      m.startDate || '',
-      m.expiryDate || '',
-      m.subscriptionPrice,
-      m.remainingAmount,
-      m.isFrozen ? tr('نعم', 'Yes') : tr('لا', 'No'),
-    ])
-    const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
+  //  📦 اختيارات فلتر الباقة: أسماء الباقات اللي فيها أعضاء + «من غير باقة محددة»
+  const packageOptions = (
+    <>
+      {packageOffers
+        .filter(o => (stats.packageCounts.get(o.id) || 0) > 0 || filterPackage === o.id)
+        .map(o => (
+          <option key={o.id} value={o.id}>{o.name} ({stats.packageCounts.get(o.id) || 0})</option>
+        ))}
+      {((stats.packageCounts.get('__none__') || 0) > 0 || filterPackage === '__none__') && (
+        <option value="__none__">{locale === 'ar' ? 'من غير باقة محددة' : 'No package recorded'} ({stats.packageCounts.get('__none__') || 0})</option>
+      )}
+    </>
+  )
+
+  // 📊 تصدير الأعضاء Excel (للأونر) — اللي ظاهر في القايمة بالفلاتر الحالية
+  const exportToCSV = async () => {
+    if (hasNextPage) {
+      toast.warning(tr('لسه بنحمّل باقي الأعضاء، استنى ثواني وجرّب تاني', 'Still loading the rest of the members, try again in a few seconds'))
+      return
+    }
+    const { default: ExcelJS } = await import('exceljs')
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet(tr('الأعضاء', 'Members'), { views: [{ rightToLeft: locale === 'ar', state: 'frozen', ySplit: 1 }] })
+    ws.columns = [
+      { header: tr('رقم العضوية', 'Member #'), key: 'number', width: 12 },
+      { header: tr('الاسم', 'Name'), key: 'name', width: 30 },
+      { header: tr('رقم الهاتف', 'Phone'), key: 'phone', width: 16 },
+      ...(settings.mixedGymEnabled ? [{ header: tr('النوع', 'Gender'), key: 'gender', width: 10 }] : []),
+      { header: tr('الحالة', 'Status'), key: 'status', width: 14 },
+      { header: tr('تاريخ الاشتراك', 'Start date'), key: 'start', width: 14 },
+      { header: tr('تاريخ الانتهاء', 'Expiry date'), key: 'expiry', width: 14 },
+      { header: tr('الأيام الفاضلة', 'Days left'), key: 'days', width: 13 },
+      { header: tr('سعر الاشتراك', 'Price'), key: 'price', width: 13 },
+      { header: tr('المبلغ الباقي', 'Remaining'), key: 'remaining', width: 13 },
+      { header: tr('السيلز', 'Sales'), key: 'sales', width: 20 },
+      { header: tr('الكوتش', 'Coach'), key: 'coach', width: 20 },
+    ]
+    ws.getRow(1).font = { bold: true }
+    const today = new Date(); today.setHours(0, 0, 0, 0)
+    for (const m of filteredMembers) {
+      const start = normalizeDate(m.startDate)
+      const expiry = normalizeDate(m.expiryDate)
+      const status = m.isBanned ? tr('محظور', 'Banned')
+        : m.isFrozen ? tr('مجمّد', 'Frozen')
+        : isMemberActiveNow(m) ? tr('نشط', 'Active')
+        : m.isActive && start && start > today ? tr('لسه مابدأش', 'Not started')
+        : tr('منتهي', 'Expired')
+      const days = expiry && expiry >= today ? Math.round((expiry.getTime() - today.getTime()) / 86400000) : ''
+      const g = (m as any).gender
+      ws.addRow({
+        number: m.memberNumber ?? '',
+        name: m.name,
+        phone: m.phone || '',
+        gender: g === 'male' ? tr('راجل', 'Male') : g === 'female' ? tr('ست', 'Female') : '',
+        status,
+        start: m.startDate ? formatDateYMD(m.startDate) : '',
+        expiry: m.expiryDate ? formatDateYMD(m.expiryDate) : '',
+        days,
+        price: m.subscriptionPrice || 0,
+        remaining: m.remainingAmount || 0,
+        sales: m.salesStaff?.name || '',
+        coach: m.coach?.name || '',
+      })
+    }
+    const buffer = await wb.xlsx.writeBuffer()
+    const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `members_${new Date().toISOString().split('T')[0]}.csv`
+    a.download = `members_${formatDateYMD(new Date())}.xlsx`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -1156,7 +1188,7 @@ function MembersPageContent() {
                         <svg fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" className="w-5 h-5 text-green-600 dark:text-green-400 shrink-0" aria-hidden="true">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
                         </svg>
-                        <span>{locale === 'ar' ? 'تصدير CSV' : 'Export CSV'}</span>
+                        <span>{locale === 'ar' ? 'تصدير Excel' : 'Export Excel'}</span>
                       </button>
                     )}
                   </div>
@@ -1296,14 +1328,14 @@ function MembersPageContent() {
           <button
             onClick={exportToCSV}
             type="button"
-            aria-label={locale === 'ar' ? 'تصدير CSV' : 'Export CSV'}
-            title={locale === 'ar' ? 'تصدير CSV' : 'Export CSV'}
+            aria-label={locale === 'ar' ? 'تصدير Excel' : 'Export Excel'}
+            title={locale === 'ar' ? 'تصدير Excel' : 'Export Excel'}
             className="bg-green-600 hover:bg-green-700 text-white px-3 sm:px-5 py-2.5 min-h-[44px] rounded-lg transition-colors duration-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 sm:gap-2"
           >
             <svg fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
             </svg>
-            <span>CSV</span>
+            <span>Excel</span>
           </button>
           )}
           <button
@@ -1509,14 +1541,11 @@ function MembersPageContent() {
             </label>
             <select
               value={filterPackage}
-              onChange={(e) => setFilterPackage(e.target.value as any)}
+              onChange={(e) => setFilterPackage(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
             >
               <option value="all">{locale === 'ar' ? '— كل الباقات —' : '— All Packages —'} ({membersData.length})</option>
-              <option value="month">{locale === 'ar' ? 'شهر' : 'Month'} ({stats.packageMonth})</option>
-              <option value="3-months">{locale === 'ar' ? '3 شهور' : '3 Months'} ({stats.package3Months})</option>
-              <option value="6-months">{locale === 'ar' ? '6 شهور' : '6 Months'} ({stats.package6Months})</option>
-              <option value="year">{locale === 'ar' ? 'سنة' : 'Year'} ({stats.packageYear})</option>
+              {packageOptions}
             </select>
           </div>
 
@@ -1762,14 +1791,11 @@ function MembersPageContent() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">{locale === 'ar' ? 'الباقة' : 'Package'}</label>
                 <select
                   value={filterPackage}
-                  onChange={(e) => setFilterPackage(e.target.value as any)}
+                  onChange={(e) => setFilterPackage(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
                 >
                   <option value="all">{locale === 'ar' ? '— كل الباقات —' : '— All Packages —'} ({membersData.length})</option>
-                  <option value="month">{locale === 'ar' ? 'شهر' : 'Month'} ({stats.packageMonth})</option>
-                  <option value="3-months">{locale === 'ar' ? '3 شهور' : '3 Months'} ({stats.package3Months})</option>
-                  <option value="6-months">{locale === 'ar' ? '6 شهور' : '6 Months'} ({stats.package6Months})</option>
-                  <option value="year">{locale === 'ar' ? 'سنة' : 'Year'} ({stats.packageYear})</option>
+                  {packageOptions}
                 </select>
               </section>
 
@@ -2209,7 +2235,14 @@ function MembersPageContent() {
         </div>
       ) : filterStatus === 'has-remaining' ? (() => {
         const today = new Date(); today.setHours(0, 0, 0, 0)
-        const withRemaining = membersData.filter(m => m.remainingAmount > 0)
+        //  🚻 فلتر رجالة / سيدات بيشتغل هنا كمان (نفس شرط القايمة العادية)
+        const withRemaining = membersData.filter(m => {
+          if (!(m.remainingAmount > 0)) return false
+          if (filterGender === 'all') return true
+          const g = (m as any).gender
+          if (filterGender === 'unknown') return g !== 'male' && g !== 'female'
+          return g === filterGender
+        })
         const totalRemaining = withRemaining.reduce((s, m) => s + m.remainingAmount, 0)
 
         const overdue = withRemaining.filter(m => {

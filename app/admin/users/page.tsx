@@ -863,6 +863,36 @@ export default function AdminUsersPage() {
                         ))}
                     </select>
                   )}
+                  {/*  👤 اكونت ريسيبشن / موظف عادي: ربطه بموظف (اختياري) — أي موظف لسه مالوش اكونت */}
+                  {!newUserData.isSales && (
+                    <div className="mt-2" data-new-user-staff>
+                      <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                        {tr('الموظف المرتبط بالاكونت ده (اختياري)', 'Staff member linked to this account (optional)')}
+                      </label>
+                      <select
+                        value={newUserData.staffId}
+                        onChange={(e) => {
+                          const selectedStaff = staff.find(s => s.id === e.target.value)
+                          setNewUserData({
+                            ...newUserData,
+                            staffId: e.target.value,
+                            name: selectedStaff?.name || newUserData.name,
+                            email: selectedStaff && !newUserData.email.trim() ? `staff${selectedStaff.staffCode}@gym.com` : newUserData.email
+                          })
+                        }}
+                        className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 text-sm"
+                      >
+                        <option value="">{tr('— بدون موظف —', '— No staff —')}</option>
+                        {staff
+                          .filter(s => !users.find(u => u.staff?.id === s.id))
+                          .map(s => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} - #{s.staffCode}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1128,7 +1158,8 @@ export default function AdminUsersPage() {
                     <option value="">{tr('— بدون موظف —', '— No staff —')}</option>
                     {staff
                       .filter(s =>
-                        s.position?.split(',').map(p => p.trim()).includes('sales') &&
+                        //  اكونت سيلز → موظفين السيلز بس؛ غير كده (ريسيبشن مثلاً) → أي موظف
+                        (!editingUserIsSales || s.position?.split(',').map(p => p.trim()).includes('sales') || s.id === editingStaffId) &&
                         !users.find(u => u.staff?.id === s.id && u.id !== editingUser.id)
                       )
                       .map(s => (

@@ -27,6 +27,8 @@ interface Item {
   type?: 'visitor' | 'dayuse' | 'invitation'
   source?: string
   addedAt?: string
+  nextFollowUpAt?: string | null
+  contacted?: boolean
 }
 
 interface Props {
@@ -51,11 +53,7 @@ export default function AssignSelectedMembers(props: Props) {
   //  الليدز بتتحمّل أول مرة التاب يتفتح — وبعدها التابين بيفضلوا موجودين عشان التحديد مايضيعش
   const [leadsOpened, setLeadsOpened] = useState(false)
 
-  //  نقل من سيلز معيّن → أعضاء بس، من غير تابات
-  if (props.fromStaffId) {
-    return <div data-assign-selected><Picker key={props.fromStaffId} kind="members" {...props} /></div>
-  }
-
+  //  🔁 نقل من سيلز معيّن: نفس التابين (أعضاء / ليدز) بس لبيانات السيلز ده
   return (
     <div data-assign-selected>
       <div className="flex gap-2 mb-3" role="tablist">
@@ -82,6 +80,16 @@ export default function AssignSelectedMembers(props: Props) {
       {leadsOpened && <div hidden={kind !== 'leads'}><Picker kind="leads" {...props} /></div>}
     </div>
   )
+}
+
+/** 0 متأخر · 1 النهارده · 2 جاي · 3 محدش كلّمه · 4 اتكلّم */
+function leadRank(m: Item, todayStart: number): number {
+  if (m.nextFollowUpAt) {
+    const d = new Date(m.nextFollowUpAt); d.setHours(0, 0, 0, 0)
+    const t = d.getTime()
+    return t < todayStart ? 0 : t === todayStart ? 1 : 2
+  }
+  return m.contacted ? 4 : 3
 }
 
 function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: AssignKind }) {
@@ -175,9 +183,15 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
       }
       return normalizeArabic(m.name).includes(text)
     })
-    if (isLeads || !priorityOrder) return list
+    if (!priorityOrder) return list
     const today = new Date(); today.setHours(0, 0, 0, 0)
     const t0 = today.getTime()
+    if (isLeads) {
+      //  🔥 ليدز: متابعة متأخرة > النهارده > جاية > محدش كلّمه > اتكلّم — وجوّه كل مجموعة الأحدث إضافة الأول
+      const rank = (m: Item) => leadRank(m, t0)
+      return [...list].sort((a, b) =>
+        (rank(a) - rank(b)) || (new Date(b.addedAt || 0).getTime() - new Date(a.addedAt || 0).getTime()))
+    }
     const exp = (m: Item) => (m.expiryDate ? new Date(m.expiryDate).getTime() : null)
     return [...list].sort((a, b) => {
       const ea = exp(a), eb = exp(b)
@@ -263,7 +277,7 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
     return (
       <p className="text-center py-6 text-sm text-gray-500 dark:text-gray-400">
         {fromStaffId
-          ? tr(`مفيش أعضاء مع ${fromName}`, `${fromName} has no members`)
+          ? (isLeads ? tr(`مفيش ليدز مع ${fromName}`, `${fromName} has no leads`) : tr(`مفيش أعضاء مع ${fromName}`, `${fromName} has no members`))
           : isLeads ? tr('كل الليدز معاهم سيلز', 'Every lead has a salesperson') : tr('كل الأعضاء معاهم سيلز', 'Every member has a salesperson')}
       </p>
     )
@@ -350,23 +364,23 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
         </div>
       )}
 
-      {/* 🔥 ترتيب بالأولوية (أعضاء) */}
-      {!isLeads && (
-        <div className="flex justify-end">
+      {/* 🔥 ترتيب بالأولوية */}
+      <div className="flex justify-end">
           <button
             type="button"
             data-priority-order
             aria-pressed={priorityOrder}
             onClick={() => setPriorityOrder(v => !v)}
             disabled={sending}
-            title={tr('اللي انتهى امبارح الأول وبعدين اللي قبله، وبعدهم النشطين اللي هيخلص الأقرب', 'Most recently expired first, then active members ending soonest')}
+            title={isLeads
+              ? tr('المتابعات المتأخرة الأول، وبعدين بتاعة النهارده، وبعدين الجاية، وبعدهم اللي محدش كلّمهم، وآخر حاجة اللي اتكلّموا', 'Overdue follow-ups first, then today, then upcoming, then never contacted, then contacted')
+              : tr('اللي انتهى امبارح الأول وبعدين اللي قبله، وبعدهم النشطين اللي هيخلص الأقرب', 'Most recently expired first, then active members ending soonest')}
             className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors ${priorityOrder ? 'bg-orange-500 text-white shadow-sm' : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600'}`}
           >
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.24 17 7.092 18.246 9.61 19 11 19 13a7 7 0 01-1.343 5.657z"/></svg>
             {tr('ترتيب: أولوية', 'Sort: Priority')}
           </button>
         </div>
-      )}
 
       {/* تحديد الكل */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -435,6 +449,15 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
                     : current ? tr('نشط', 'Active') : tr('منتهي', 'Expired')}
                 </span>
                 {date && <span className="block text-xs text-gray-500 dark:text-gray-400">{!isLeads && (showExpiry ? tr('ينتهي ', 'Ends ') : tr('اشترك ', 'Joined '))}{formatDateYMD(date)}</span>}
+                {isLeads && priorityOrder && (() => {
+                  const r = leadRank(m, new Date(new Date().setHours(0, 0, 0, 0)).getTime())
+                  const label = r === 0 ? tr('متابعة متأخرة', 'Overdue follow-up')
+                    : r === 1 ? tr('متابعة النهارده', 'Follow-up today')
+                    : r === 2 ? tr('متابعة ', 'Follow-up ') + formatDateYMD(m.nextFollowUpAt!)
+                    : r === 3 ? tr('محدش كلّمه', 'Never contacted') : tr('اتكلّم', 'Contacted')
+                  const color = r === 0 ? 'text-red-600 dark:text-red-400' : r === 1 ? 'text-orange-600 dark:text-orange-400' : 'text-gray-500 dark:text-gray-400'
+                  return <span data-lead-priority={r} className={`block text-xs font-bold ${color}`}>{label}</span>
+                })()}
               </span>
             </label>
           )
@@ -466,7 +489,9 @@ function Picker({ kind, staff, onAssigned, fromStaffId }: Props & { kind: Assign
       ) : (
         <div role="alert" data-confirm className="p-3 rounded-lg bg-yellow-50 dark:bg-yellow-900/20 ring-1 ring-yellow-300 dark:ring-yellow-700">
           <p className="text-sm font-bold text-yellow-800 dark:text-yellow-200 mb-3">
-            {fromStaffId
+            {fromStaffId && isLeads
+              ? tr(`هتنقل ${selected.size} ليد من ${fromName} لـ ${salesName}، ومتابعاتهم المفتوحة هتتنقل معاهم`, `${selected.size} leads and their open follow-ups will move from ${fromName} to ${salesName}`)
+              : fromStaffId
               ? tr(`هتنقل ${selected.size} عضو من ${fromName} لـ ${salesName}، ومتابعاتهم المفتوحة هتتنقل معاهم`, `${selected.size} members and their open follow-ups will move from ${fromName} to ${salesName}`)
               : isLeads
               ? tr(`هتبعت ${selected.size} ليد لـ ${salesName}`, `${selected.size} leads will go to ${salesName}`)

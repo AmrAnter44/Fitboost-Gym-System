@@ -51,6 +51,10 @@ export interface UnassignedLead {
   type: LeadType
   source: string
   addedAt: Date
+  /** 🔥 للترتيب بالأولوية: أقرب ميعاد متابعة لسه ماتعملتش (من المتابعات المفتوحة) */
+  nextFollowUpAt?: Date | null
+  /** حد كلّمه قبل كده (في متابعة مفتوحة) */
+  contacted?: boolean
 }
 
 /** اللي محتاجينه للتعيين — مابيترجعش للواجهة */
@@ -72,6 +76,24 @@ function personKey(phone: string | null | undefined): string | null {
   return raw ? `raw:${raw}` : null
 }
 
+/** 🔥 ميعاد المتابعة + هل اتكلّم — من المتابعات المفتوحة اللي تخص الليد */
+type FollowState = { due: Date | null; contacted: boolean }
+function noteFollowUp(map: Map<string, FollowState>, key: string, f: any) {
+  const st = map.get(key) ?? { due: null, contacted: false }
+  if (f.contacted || (f.contactCount ?? 0) > 0) st.contacted = true
+  if (!f.contacted && f.nextFollowUpDate) {
+    const d = new Date(f.nextFollowUpDate)
+    if (!st.due || d < st.due) st.due = d
+  }
+  map.set(key, st)
+}
+function withFollowState(leads: UnassignedLead[], map: Map<string, FollowState>): UnassignedLead[] {
+  return leads.map(l => {
+    const st = map.get(l.id)
+    return { ...l, nextFollowUpAt: st?.due ?? null, contacted: st?.contacted ?? false }
+  })
+}
+
 export async function getUnassignedLeads(
   db: any
 ): Promise<{ leads: UnassignedLead[]; records: Map<string, LeadRecords> }> {
@@ -83,7 +105,7 @@ export async function getUnassignedLeads(
   })
   const followUps = await db.followUp.findMany({
     where: { archived: false },
-    select: { id: true, visitorId: true, assignedTo: true },
+    select: { id: true, visitorId: true, assignedTo: true, contacted: true, contactCount: true, nextFollowUpDate: true },
   })
   const dayUses = await db.dayUseInBody.findMany({
     select: { id: true, name: true, phone: true, salesStaffId: true, memberId: true, createdAt: true },
@@ -107,6 +129,8 @@ export async function getUnassignedLeads(
     if (!r) records.set(key, (r = { visitorIds: [], openFollowUpIds: [], dayUseIds: [] }))
     return r
   }
+
+  const follow = new Map<string, FollowState>()
 
   // ١) الزوار — بياناتهم ليها الأولوية في العرض
   const keyByVisitor = new Map<string, string>()
@@ -135,6 +159,7 @@ export async function getUnassignedLeads(
     if (!key) continue
     recordsOf(key).openFollowUpIds.push(f.id)
     if (f.assignedTo) excluded.add(key)
+    else noteFollowUp(follow, key, f)
   }
   //  المتابعة المفتوحة هي الحَكَم — سيلز الداي يوز/الداعي بيتحسب بس لو مفيش واحدة
   const hasOpenFollowUp = (key: string) => (records.get(key)?.openFollowUpIds.length ?? 0) > 0
@@ -162,9 +187,93 @@ export async function getUnassignedLeads(
   }
 
   return {
-    leads: [...leads.values()]
-      .filter(l => !excluded.has(l.id))
+    leads: withFollowState([...leads.values()].filter(l => !excluded.has(l.id)), follow)
       .sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime()),
+    records,
+  }
+}
+
+// ─────────────────────────────── الليدز اللي مع سيلز معيّن (نقل من سيلز لسيلز)
+//
+//  نفس شكل getUnassignedLeads: الشخص الواحد (بالتليفون) صف واحد.
+//  الليد «مع» السيلز لو عنده متابعة مفتوحة متعيّنة له، أو (لو مالوش متابعة مفتوحة خالص)
+//  داي يوز متسجّل عليه. الانفيتيشن بيورث سيلز العضو اللي دعاه فمابيتنقلش من هنا.
+
+export async function getSalesLeads(
+  db: any,
+  staffId: string
+): Promise<{ leads: UnassignedLead[]; records: Map<string, LeadRecords> }> {
+  const members = await db.member.findMany({ select: { phone: true } })
+  const visitors = await db.visitor.findMany({
+    select: { id: true, name: true, phone: true, source: true, status: true, isDeleted: true, createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  })
+  const followUps = await db.followUp.findMany({
+    where: { archived: false },
+    select: { id: true, visitorId: true, assignedTo: true, contacted: true, contactCount: true, nextFollowUpDate: true },
+  })
+  const dayUses = await db.dayUseInBody.findMany({
+    select: { id: true, name: true, phone: true, salesStaffId: true, memberId: true, createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  const memberKeys = new Set<string>()
+  for (const m of members) { const k = personKey(m.phone); if (k) memberKeys.add(k) }
+
+  const visitorById = new Map<string, any>()
+  const keyByVisitor = new Map<string, string>()
+  for (const v of visitors) {
+    const key = personKey(v.phone)
+    if (!key) continue
+    visitorById.set(v.id, v)
+    keyByVisitor.set(v.id, key)
+  }
+
+  const leads = new Map<string, UnassignedLead>()
+  const records = new Map<string, LeadRecords>()
+  const recordsOf = (key: string) => {
+    let r = records.get(key)
+    if (!r) records.set(key, (r = { visitorIds: [], openFollowUpIds: [], dayUseIds: [] }))
+    return r
+  }
+  const hasAnyOpen = new Set<string>()
+  const follow = new Map<string, FollowState>()
+
+  // ١) المتابعات المفتوحة المتعيّنة للسيلز ده
+  for (const f of followUps) {
+    const key = keyByVisitor.get(f.visitorId)
+    if (!key) continue
+    hasAnyOpen.add(key)
+    if (f.assignedTo !== staffId || memberKeys.has(key)) continue
+    const v = visitorById.get(f.visitorId)
+    if (!v || v.isDeleted || DONE_STATUSES.has(v.status) || MEMBER_SOURCES.has(v.source)) continue
+    const r = recordsOf(key)
+    r.openFollowUpIds.push(f.id)
+    noteFollowUp(follow, key, f)
+    if (!r.visitorIds.includes(v.id)) r.visitorIds.push(v.id)
+    if (!leads.has(key)) {
+      leads.set(key, {
+        id: key, name: v.name, phone: v.phone, source: v.source, addedAt: v.createdAt,
+        type: v.source === 'invitation' ? 'dayuse' : v.source === 'member-invitation' ? 'invitation' : 'visitor',
+      })
+    }
+  }
+
+  // ٢) الداي يوز المتسجّل على السيلز ده
+  for (const d of dayUses) {
+    if (d.salesStaffId !== staffId || d.memberId) continue
+    const key = personKey(d.phone)
+    if (!key || memberKeys.has(key)) continue
+    //  عنده متابعة مفتوحة مع سيلز تاني → المتابعة هي الحَكَم، مش بتاعنا
+    if (hasAnyOpen.has(key) && !leads.has(key)) continue
+    recordsOf(key).dayUseIds.push(d.id)
+    if (!leads.has(key)) {
+      leads.set(key, { id: key, name: d.name, phone: d.phone, type: 'dayuse', source: 'invitation', addedAt: d.createdAt })
+    }
+  }
+
+  return {
+    leads: withFollowState([...leads.values()], follow).sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime()),
     records,
   }
 }

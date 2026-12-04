@@ -1,5 +1,6 @@
 // lib/prisma.ts
 import { PrismaClient } from '@prisma/client'
+import { scheduleSalesReconcile, touchesSalesOwner } from './salesHistory'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
@@ -89,6 +90,11 @@ function createPrismaClient() {
         void fireGateSync(result?.id, touchedProfileImage(params))
       }
     }
+
+    //  🧑‍💼 هيستوري السيلز: أي تغيير ممكن يغيّر صاحب عضو أو ليد → مقارنة بعد ثانيتين (lib/salesHistory.ts)
+    try {
+      if (touchesSalesOwner(params)) scheduleSalesReconcile(client)
+    } catch { /* الهيستوري مايوقفش العملية */ }
 
     return result
   })

@@ -4,6 +4,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
 import { requireAnyPermission } from '../../../lib/auth'
+import { leadSourceLabel } from '../../../lib/leadLabels'
 
 export const dynamic = 'force-dynamic'
 
@@ -108,12 +109,16 @@ export async function GET(request: Request) {
 
     const events: TimelineEvent[] = []
     const now = new Date()
+    //  🌐 لغة الواجهة (?lang=en) — العربي هو الأساس
+    const en = searchParams.get('lang') === 'en'
+    const L = (ar: string, e: string) => (en ? e : ar)
+    const cur = L('ج', 'EGP')
 
     // 🟣 اتضاف كزائر
     for (const v of visitors) {
-      const statusAr: Record<string, string> = {
-        subscribed: 'اشترك', converted: 'تم تحويله', pending: 'لسه',
-        contacted: 'تم التواصل', rejected: 'مرفوض',
+      const status: Record<string, [string, string]> = {
+        subscribed: ['اشترك', 'Subscribed'], converted: ['تم تحويله', 'Converted'], pending: ['لسه', 'Pending'],
+        contacted: ['تم التواصل', 'Contacted'], rejected: ['مرفوض', 'Rejected'],
       }
       // أول سيلز اتسجّل في متابعات الزائر (اسم مباشر أو الموظف المسند)
       const visitorSales = v.followUps
@@ -121,11 +126,11 @@ export async function GET(request: Request) {
         .find(Boolean)
       events.push({
         type: 'visitor', date: v.createdAt.toISOString(), icon: '👋',
-        title: 'اتضاف كزائر',
+        title: L('اتضاف كزائر', 'Added as a visitor'),
         detail: [
-          v.source,
-          statusAr[v.status] || v.status,
-          visitorSales ? `سيلز: ${visitorSales}` : null,
+          v.source ? leadSourceLabel(v.source, !en) : null,
+          status[v.status] ? L(...status[v.status]) : v.status,
+          visitorSales ? `${L('سيلز', 'Sales')}: ${visitorSales}` : null,
         ].filter(Boolean).join(' • '),
       })
     }
@@ -134,12 +139,12 @@ export async function GET(request: Request) {
     for (const m of members) {
       events.push({
         type: 'member', date: m.createdAt.toISOString(), icon: '🟢',
-        title: 'اتحوّل لعضو / اشترك', memberId: m.id,
+        title: L('اتحوّل لعضو / اشترك', 'Became a member'), memberId: m.id,
       })
       if (m.startDate) {
         events.push({
           type: 'start', date: new Date(m.startDate).toISOString(), icon: '▶️',
-          title: 'بداية الاشتراك', memberId: m.id,
+          title: L('بداية الاشتراك', 'Subscription started'), memberId: m.id,
         })
       }
       if (m.expiryDate) {
@@ -147,7 +152,7 @@ export async function GET(request: Request) {
         const passed = exp < now
         events.push({
           type: 'expiry', date: exp.toISOString(), icon: passed ? '🔴' : '⏳',
-          title: passed ? 'انتهى الاشتراك' : 'ينتهي الاشتراك',
+          title: passed ? L('انتهى الاشتراك', 'Subscription ended') : L('ينتهي الاشتراك', 'Subscription ends'),
           memberId: m.id,
         })
       }
@@ -155,15 +160,17 @@ export async function GET(request: Request) {
       if (m.transferredFromMemberId && m.transferredFromAt) {
         events.push({
           type: 'transfer_in', date: new Date(m.transferredFromAt).toISOString(), icon: '📥',
-          title: 'استلم عضوية منقولة', memberId: m.transferredFromMemberId,
-          detail: m.transferredFromPhone ? `الرقم اتحوّل من ${m.transferredFromPhone} → ${m.phone}` : 'من عضو آخر',
+          title: L('استلم عضوية منقولة', 'Received a transferred membership'), memberId: m.transferredFromMemberId,
+          detail: m.transferredFromPhone
+            ? L(`الرقم اتحوّل من ${m.transferredFromPhone} → ${m.phone}`, `Phone changed from ${m.transferredFromPhone} → ${m.phone}`)
+            : L('من عضو آخر', 'From another member'),
         })
       } else if (m.transferredFromPhone && m.transferredFromAt) {
         // 🔄 تغيّرت ملكية العضوية على نفس السجل (نقل لشخص جديد) — الرقم اتغيّر
         events.push({
           type: 'transfer_identity', date: new Date(m.transferredFromAt).toISOString(), icon: '🔄',
-          title: 'تغيّرت ملكية العضوية',
-          detail: `الرقم اتحوّل من ${m.transferredFromPhone} → ${m.phone}`,
+          title: L('تغيّرت ملكية العضوية', 'Membership owner changed'),
+          detail: L(`الرقم اتحوّل من ${m.transferredFromPhone} → ${m.phone}`, `Phone changed from ${m.transferredFromPhone} → ${m.phone}`),
         })
       }
     }
@@ -173,7 +180,7 @@ export async function GET(request: Request) {
       if (t.transferredFromAt) {
         events.push({
           type: 'transfer_out', date: new Date(t.transferredFromAt).toISOString(), icon: '📤',
-          title: 'نقل عضويته', memberId: t.id, detail: t.name,
+          title: L('نقل عضويته', 'Transferred their membership'), memberId: t.id, detail: t.name,
         })
       }
     }
@@ -183,8 +190,8 @@ export async function GET(request: Request) {
       const dSales = d.salesStaffId ? salesNameById.get(d.salesStaffId) : null
       events.push({
         type: 'dayuse', date: d.createdAt.toISOString(), icon: '🎫',
-        title: 'يوم استخدام',
-        detail: [`${d.serviceType} • ${d.price} ج`, dSales ? `سيلز: ${dSales}` : null].filter(Boolean).join(' • '),
+        title: L('يوم استخدام', 'Day use'),
+        detail: [`${d.serviceType} • ${d.price} ${cur}`, dSales ? `${L('سيلز', 'Sales')}: ${dSales}` : null].filter(Boolean).join(' • '),
       })
     }
 
@@ -192,20 +199,31 @@ export async function GET(request: Request) {
     for (const f of freezes) {
       events.push({
         type: 'freeze', date: new Date(f.startDate).toISOString(), icon: '❄️',
-        title: f.isBack ? 'تجميد بأثر رجعي' : 'تجميد', detail: `${f.days} يوم`,
+        title: f.isBack ? L('تجميد بأثر رجعي', 'Backdated freeze') : L('تجميد', 'Freeze'),
+        detail: L(`${f.days} يوم`, `${f.days} days`),
       })
     }
 
-    // 💵 إيصالات (تجديد/دفع)
-    const typeAr: Record<string, string> = {
-      subscription: 'اشتراك', renewal: 'تجديد', pt: 'PT', dayuse: 'يوم استخدام',
-      nutrition: 'تغذية', physiotherapy: 'علاج طبيعي', groupclass: 'حصة جماعية', more: 'مزيد',
+    // 💵 إيصالات — أسماء الأنواع المتخزنة (Member / membershipRenewal ...) نفس أسماء التقرير الكامل
+    const receiptType: Record<string, [string, string]> = {
+      Member: ['اشتراك جديد', 'New membership'], member: ['اشتراك جديد', 'New membership'],
+      membershipRenewal: ['تجديد عضوية', 'Membership renewal'], membershipTransfer: ['نقل عضوية', 'Membership transfer'],
+      Payment: ['دفع باقي', 'Remaining payment'],
+      newPT: ['برايفت جديد', 'New PT'], ptRenewal: ['تجديد برايفت', 'PT renewal'], ptDayUse: ['برايفت يوم', 'PT day'], pt: ['برايفت', 'PT'],
+      dayUse: ['يوم استخدام', 'Day use'], DayUse: ['يوم استخدام', 'Day use'], dayuse: ['يوم استخدام', 'Day use'],
+      inBody: ['InBody', 'InBody'], InBody: ['InBody', 'InBody'],
+      newNutrition: ['تغذية جديد', 'New nutrition'], nutritionRenewal: ['تجديد تغذية', 'Nutrition renewal'], nutritionDayUse: ['تغذية يوم', 'Nutrition day'],
+      newPhysiotherapy: ['علاج طبيعي جديد', 'New physiotherapy'], physiotherapyRenewal: ['تجديد علاج طبيعي', 'Physiotherapy renewal'], physiotherapyDayUse: ['علاج طبيعي يوم', 'Physiotherapy day'],
+      moreSubscription: ['مزيد جديد', 'New More'], moreRenewal: ['تجديد مزيد', 'More renewal'],
+      newGroupClass: ['جروب كلاس جديد', 'New group class'], groupClassRenewal: ['تجديد جروب كلاس', 'Group class renewal'], groupClassDayUse: ['جروب كلاس يوم', 'Group class day'],
+      subscription: ['اشتراك', 'Subscription'], renewal: ['تجديد', 'Renewal'],
     }
     for (const r of receipts) {
+      const t = receiptType[r.type] || receiptType[r.type?.toLowerCase()]
       events.push({
         type: 'receipt', date: r.createdAt.toISOString(), icon: '💵',
-        title: `إيصال ${typeAr[r.type?.toLowerCase()] || r.type || ''}`.trim(),
-        detail: `${r.amount} ج`,
+        title: `${L('إيصال', 'Receipt')} ${t ? L(...t) : r.type || ''}`.trim(),
+        detail: `${r.amount} ${cur}`,
       })
     }
 

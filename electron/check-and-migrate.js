@@ -2001,6 +2001,14 @@ function migrateDatabase(dbPath) {
     } else {
     }
 
+    // 🧑‍💼 SalesOwnerLog — هيستوري السيلز (السيستم بيعمله كمان لوحده من lib/salesHistory.ts)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "SalesOwnerLog" ("id" TEXT NOT NULL PRIMARY KEY, "key" TEXT NOT NULL, "kind" TEXT NOT NULL, "memberId" TEXT, "phoneKey" TEXT, "name" TEXT, "staffId" TEXT, "staffName" TEXT, "baseline" INTEGER NOT NULL DEFAULT 0, "at" TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS "SalesOwnerLog_key_idx" ON "SalesOwnerLog"("key");
+      CREATE INDEX IF NOT EXISTS "SalesOwnerLog_memberId_idx" ON "SalesOwnerLog"("memberId");
+      CREATE INDEX IF NOT EXISTS "SalesOwnerLog_phoneKey_idx" ON "SalesOwnerLog"("phoneKey");
+    `);
+
     // فهرس ترتيب قائمة الأعضاء (createdAt DESC) — بدونه كل تحميل للقائمة يعمل فرز كامل
     db.exec('CREATE INDEX IF NOT EXISTS Member_createdAt_idx ON Member(createdAt)');
 

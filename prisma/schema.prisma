@@ -1792,3 +1792,21 @@ model GymEvent {
 
   @@index([startsAt])
 }
+
+// 🧑‍💼 هيستوري السيلز: صاحب كل عضو / ليد وإمتى اتغيّر (lib/salesHistory.ts — قراءة وكتابة بـ raw SQL)
+model SalesOwnerLog {
+  id        String  @id
+  key       String  // m:<memberId> للعضو — p:<آخر ١٠ أرقام> لليد
+  kind      String  // 'member' | 'lead'
+  memberId  String?
+  phoneKey  String?
+  name      String?
+  staffId   String? // null = بدون سيلز
+  staffName String?
+  baseline  Int     @default(0) // 1 = نقطة البداية (الصاحب وقت ما التسجيل بدأ)
+  at        String  // ISO
+
+  @@index([key])
+  @@index([memberId])
+  @@index([phoneKey])
+}

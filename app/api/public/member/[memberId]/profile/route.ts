@@ -5,6 +5,18 @@ import { absoluteImageUrl } from '@/lib/publicImageUrl';
 import { checkRateLimit, getClientIdentifier } from '@/lib/rateLimit';
 import { verifyMemberPhone, memberPhoneFrom } from '@/lib/memberVerify';
 import { getPhotoUploadUntil } from '@/lib/memberPhotoUpload';
+import { readPendingRenewal } from '@/lib/pendingRenewal';
+
+//  نوع الاشتراك من مدته (نفس التقسيم للاشتراك الحالي والتجديد المجدول)
+function subscriptionTypeFromDates(start: Date | null, end: Date | null): string {
+  if (!start || !end) return 'غير محدد';
+  const durationInDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  if (durationInDays <= 35) return 'شهري';
+  if (durationInDays <= 100) return '3 شهور';
+  if (durationInDays <= 190) return '6 شهور';
+  if (durationInDays <= 380) return 'سنوي';
+  return `${Math.round(durationInDays / 30)} شهر`;
+}
 
 export async function GET(
   request: NextRequest,
@@ -105,26 +117,22 @@ export async function GET(
     }
 
     // Calculate subscription type based on duration
-    let subscriptionType = 'غير محدد';
-    if (member.startDate && member.expiryDate) {
-      const startDate = new Date(member.startDate);
-      const endDate = new Date(member.expiryDate);
-      const durationInDays = Math.ceil(
-        (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
-      );
+    const subscriptionType = subscriptionTypeFromDates(
+      member.startDate ? new Date(member.startDate) : null,
+      member.expiryDate ? new Date(member.expiryDate) : null
+    );
 
-      if (durationInDays <= 35) {
-        subscriptionType = 'شهري';
-      } else if (durationInDays <= 100) {
-        subscriptionType = '3 شهور';
-      } else if (durationInDays <= 190) {
-        subscriptionType = '6 شهور';
-      } else if (durationInDays <= 380) {
-        subscriptionType = 'سنوي';
-      } else {
-        subscriptionType = `${Math.round(durationInDays / 30)} شهر`;
-      }
-    }
+    //  🔁 تجديد مجدول (العضو جدّد واشتراكه الحالي لسه شغّال) — الأبليكيشن بيعرض "اشتراكك الجديد هيبدأ يوم ..."
+    //  بنبعت التواريخ والنوع بس (من غير السعر/البواقي)
+    const pending = await readPendingRenewal(memberId);
+    const scheduledRenewal = pending
+      ? {
+          startDate: pending.startDate.toISOString(),
+          expiryDate: pending.expiryDate ? pending.expiryDate.toISOString() : null,
+          subscriptionType: subscriptionTypeFromDates(pending.startDate, pending.expiryDate),
+          offerName: pending.data.offerName ?? null,
+        }
+      : null;
 
     const pointsValueInEGP = settings?.pointsValueInEGP ?? 0.1
     const pointsValue = Math.round((member.points ?? 0) * pointsValueInEGP * 100) / 100
@@ -180,6 +188,7 @@ export async function GET(
         subscriptionType,
         pointsValue,
         remaining, // null = مفيش بواقي أو النظام متعطّل
+        scheduledRenewal, // null = مفيش تجديد مجدول
       },
     }
 

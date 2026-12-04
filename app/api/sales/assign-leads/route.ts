@@ -1,10 +1,11 @@
 // 💼 اختيار ليدز من غير سيلز (زوار / داي يوز / انفيتيشن) وإرسالهم لسيلز معيّن
 //  GET  → الليدز اللي من غير سيلز (القواعد في lib/salesAssign.ts)
 //  POST { leadIds, salesStaffId } → يعيّن المختارين بس
+//  🔁 GET ?fromStaffId=X → ليدز سيلز معيّن — POST { leadIds, salesStaffId, fromStaffId } → ينقلهم لسيلز تاني
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import {
-  ASSIGN_CHUNK, ASSIGN_MAX, cleanIds, findActiveSales, getUnassignedLeads, guardSalesManager,
+  ASSIGN_CHUNK, ASSIGN_MAX, cleanIds, findActiveSales, getSalesLeads, getUnassignedLeads, guardSalesManager,
 } from '../../../../lib/salesAssign'
 import { createAuditLog, getIpAddress, getUserAgent } from '../../../../lib/auditLog'
 
@@ -14,7 +15,8 @@ export async function GET(request: Request) {
   try {
     const { error } = await guardSalesManager(request)
     if (error) return error
-    const { leads } = await getUnassignedLeads(prisma)
+    const fromStaffId = new URL(request.url).searchParams.get('fromStaffId')?.trim() || null
+    const { leads } = fromStaffId ? await getSalesLeads(prisma, fromStaffId) : await getUnassignedLeads(prisma)
     return NextResponse.json({ leads })
   } catch (e) {
     console.error('assign-leads GET error:', e)
@@ -34,6 +36,51 @@ export async function POST(request: Request) {
 
     const staff = await findActiveSales(body?.salesStaffId)
     if (!staff) return NextResponse.json({ error: 'موظف السيلز مش موجود أو مش نشط' }, { status: 400 })
+
+    //  🔁 نقل من سيلز لسيلز
+    const fromStaffId: string | null = typeof body?.fromStaffId === 'string' && body.fromStaffId.trim() ? body.fromStaffId.trim() : null
+    if (fromStaffId) {
+      if (fromStaffId === staff.id) return NextResponse.json({ error: 'اختار سيلز مختلف عن اللي الليدز معاه' }, { status: 400 })
+      const fromStaff = await prisma.staff.findUnique({ where: { id: fromStaffId }, select: { id: true, name: true } })
+      if (!fromStaff) return NextResponse.json({ error: 'السيلز القديم مش موجود' }, { status: 400 })
+
+      const movedLeads = await prisma.$transaction(async (tx) => {
+        //  بنعيد الحساب جوّه العملية: اللي اتنقل من عنده في نفس الوقت مايتاخدش
+        const { leads, records } = await getSalesLeads(tx, fromStaffId)
+        const wanted = new Set(leadIds)
+        const chosen = leads.filter(l => wanted.has(l.id))
+        const followUpIds = chosen.flatMap(l => records.get(l.id)?.openFollowUpIds ?? [])
+        const dayUseIds = chosen.flatMap(l => records.get(l.id)?.dayUseIds ?? [])
+        for (let i = 0; i < followUpIds.length; i += ASSIGN_CHUNK) {
+          await tx.followUp.updateMany({
+            where: { id: { in: followUpIds.slice(i, i + ASSIGN_CHUNK) }, assignedTo: fromStaffId },
+            data: { assignedTo: staff.id },
+          })
+        }
+        for (let i = 0; i < dayUseIds.length; i += ASSIGN_CHUNK) {
+          await tx.dayUseInBody.updateMany({
+            where: { id: { in: dayUseIds.slice(i, i + ASSIGN_CHUNK) }, salesStaffId: fromStaffId },
+            data: { salesStaffId: staff.id },
+          })
+        }
+        return chosen
+      }, { maxWait: 10_000, timeout: 120_000 })
+
+      if (movedLeads.length > 0) {
+        createAuditLog({
+          userId: user.userId, userEmail: user.email, userName: user.name, userRole: user.role,
+          action: 'UPDATE', resource: 'FollowUp', resourceId: staff.id,
+          details: { operation: 'TransferLeadsBetweenSales', fromSalesName: fromStaff.name, salesName: staff.name, count: movedLeads.length },
+          ipAddress: getIpAddress(request), userAgent: getUserAgent(request), status: 'success',
+        })
+      }
+      return NextResponse.json({
+        assigned: movedLeads.length,
+        skipped: leadIds.length - movedLeads.length,
+        salesName: staff.name,
+        moved: movedLeads.map(l => ({ ...l, salesName: staff.name, fromSalesName: fromStaff.name })),
+      })
+    }
 
     //  كله أو ولا حاجة
     const moved = await prisma.$transaction(async (tx) => {

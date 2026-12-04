@@ -59,6 +59,7 @@ import { createWhatsAppUrl } from '@/lib/whatsappHelper'
 import AssignSalesButton, { type AssignEntityType } from '../../components/AssignSalesButton'
 import SocialMediaFilter from '../../components/SocialMediaFilter'
 import { useBulkSender } from '../../contexts/BulkSenderContext'
+import SalesJourney from '../../components/SalesJourney'
 import {
   getDailyCount,
   getLastSession,
@@ -143,6 +144,9 @@ function FollowUpsPageContent() {
   const [showForm, setShowForm] = useState(false)
   const [showHistoryModal, setShowHistoryModal] = useState(false)
   const [selectedVisitorForHistory, setSelectedVisitorForHistory] = useState<Visitor | null>(null)
+  //  🧑‍💼 جوّه سجل المتابعات: كان مع سيلز مين ودلوقتي مع مين
+  const [showHistorySales, setShowHistorySales] = useState(false)
+  useEffect(() => { setShowHistorySales(false) }, [selectedVisitorForHistory])
   const [selectedVisitorId, setSelectedVisitorId] = useState<string>('')
   const [calendarInitialDate, setCalendarInitialDate] = useState<string>('')
   const [selectedVisitorInfo, setSelectedVisitorInfo] = useState<{ name: string; phone: string; source?: string } | null>(null)
@@ -3052,6 +3056,21 @@ function FollowUpsPageContent() {
             </div>
 
             <div className="p-4">
+              <div className="mb-4">
+                <button
+                  type="button"
+                  data-sales-toggle="lead"
+                  onClick={() => setShowHistorySales(v => !v)}
+                  aria-expanded={showHistorySales}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 ring-1 ring-primary-200 dark:ring-primary-800 hover:bg-primary-100 dark:hover:bg-primary-900/50"
+                >
+                  {direction === 'rtl' ? 'السيلز: كان مع مين ودلوقتي مع مين' : 'Sales: who then, who now'}
+                  <span aria-hidden="true">{showHistorySales ? '▴' : '▾'}</span>
+                </button>
+                {showHistorySales && (
+                  <div className="mt-2"><SalesJourney phone={selectedVisitorForHistory.phone} /></div>
+                )}
+              </div>
               {visitorHistory.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 text-center">
                   <svg className="w-12 h-12 text-gray-400 dark:text-gray-500" {...stroke}><path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/></svg>

@@ -103,6 +103,26 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    //  ⏰ الحجز لكلاسات النهارده بس، ومينفعش تحجز كلاس خلص (البداية + المدة عدّوا)
+    const now = new Date()
+    if (classSchedule.dayOfWeek !== now.getDay()) {
+      return NextResponse.json(
+        { error: 'الكلاس ده مش النهارده' },
+        { status: 400 }
+      )
+    }
+    const [startH, startM] = String(classSchedule.startTime || '').split(':').map(Number)
+    if (!Number.isNaN(startH)) {
+      const classEnd = new Date(now)
+      classEnd.setHours(startH, (startM || 0) + (classSchedule.duration || 0), 0, 0)
+      if (now.getTime() >= classEnd.getTime()) {
+        return NextResponse.json(
+          { error: 'الكلاس ده خلص، مينفعش تحجزه' },
+          { status: 400 }
+        )
+      }
+    }
+
     //  🚻 جيم مكس: الكلاس الرجالي للرجالة بس والنسائي للسيدات بس (المختلط للكل)
     if (await isMixedGymEnabled(prisma)) {
       const g = await getMemberGender(prisma, memberId)

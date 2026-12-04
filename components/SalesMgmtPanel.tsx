@@ -69,6 +69,7 @@ interface MovedLead {
   source: string
   addedAt: string
   salesName: string
+  fromSalesName?: string
 }
 
 interface SalesStaff {
@@ -134,7 +135,8 @@ export default function SalesMgmtPanel() {
       { header: ar ? 'النوع' : 'Type', key: 'type', width: 14 },
       { header: ar ? 'المصدر' : 'Source', key: 'source', width: 20 },
       { header: ar ? 'تاريخ الإضافة' : 'Date added', key: 'added', width: 16 },
-      { header: ar ? 'السيلز' : 'Sales', key: 'sales', width: 22 },
+      ...(lastMovedLeads.some(l => l.fromSalesName) ? [{ header: ar ? 'كان مع' : 'Was with', key: 'from', width: 22 }] : []),
+      { header: ar ? (lastMovedLeads.some(l => l.fromSalesName) ? 'اتنقل لـ' : 'السيلز') : 'Sales', key: 'sales', width: 22 },
     ] : [
       { header: ar ? 'الاسم' : 'Name', key: 'name', width: 30 },
       { header: ar ? 'رقم العضوية' : 'Member #', key: 'number', width: 14 },
@@ -151,6 +153,7 @@ export default function SalesMgmtPanel() {
         type: leadTypeLabel(l.type, ar),
         source: leadSourceLabel(l.source, ar),
         added: formatDateYMD(l.addedAt),
+        from: l.fromSalesName || '',
         sales: l.salesName,
       })
     }
@@ -316,7 +319,7 @@ export default function SalesMgmtPanel() {
             </button>
             <button
               type="button"
-              onClick={() => setLastMoved([])}
+              onClick={() => { setLastMovedMembers([]); setLastMovedLeads([]) }}
               className="px-3 py-2 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
               aria-label={ar ? 'إخفاء' : 'Dismiss'}
             >
@@ -558,7 +561,7 @@ export default function SalesMgmtPanel() {
       <div className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {([
-            { k: 'pick' as const, title: ar ? 'أعضاء بعينهم' : 'Specific members', desc: ar ? 'اختار سيلز، علّم على أعضاء من عنده، وانقلهم لسيلز تاني' : 'Pick a rep, tick some of their members, move them to another rep' },
+            { k: 'pick' as const, title: ar ? 'أعضاء أو ليدز بعينهم' : 'Specific members or leads', desc: ar ? 'اختار سيلز، علّم على أعضاء أو ليدز من عنده، وانقلهم لسيلز تاني' : 'Pick a rep, tick some of their members or leads, move them to another rep' },
             { k: 'all' as const, title: ar ? 'كل اللي مع موظف' : 'Everything from a rep', desc: ar ? 'كل الأعضاء أو المتابعات أو الداي يوز أو الدعوات مرة واحدة' : 'All members, follow-ups, day use or invitations at once' },
           ]).map(m => (
             <button
@@ -579,7 +582,7 @@ export default function SalesMgmtPanel() {
         {transferMode === 'pick' && (
           <div className="space-y-3">
             <label className="block">
-              <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{ar ? 'الأعضاء اللي مع' : 'Members of'}</span>
+              <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{ar ? 'الأعضاء والليدز اللي مع' : 'Members and leads of'}</span>
               <select
                 data-pick-from
                 value={pickFromId}
@@ -594,12 +597,15 @@ export default function SalesMgmtPanel() {
             </label>
             {pickFromId && (
               <AssignSelectedMembers
+                key={pickFromId}
                 staff={staff}
                 fromStaffId={pickFromId}
-                onAssigned={(_kind, moved) => {
-                  setLastMoved(moved)
+                onAssigned={(kind, moved) => {
+                  //  📊 اللي اتنقلوا (أعضاء أو ليدز) → شريط «نزّل اللي اتنقلوا Excel»
+                  if (kind === 'leads') { setLastMovedMembers([]); setLastMovedLeads(moved) }
+                  else setLastMoved(moved)
                   fetchStaff(true)
-                  for (const key of ['followups', 'visitors', 'visitors-followups', 'members', 'members-followups']) {
+                  for (const key of ['followups', 'visitors', 'visitors-followups', 'dayuse', 'dayuse-followups', 'members', 'members-followups']) {
                     queryClient.invalidateQueries({ queryKey: [key] })
                   }
                   window.dispatchEvent(new Event('sales-data-changed'))

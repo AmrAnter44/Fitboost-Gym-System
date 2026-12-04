@@ -34,6 +34,7 @@ import CoachSelector from '../../../components/CoachSelector'
 import SalesStaffSelector from '../../../components/SalesStaffSelector'
 import { ownSalesId } from '../../../lib/ownSales'
 import { isDueDatePassed } from '../../../lib/ptDueDate'
+import SalesJourney from '../../../components/SalesJourney'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -468,12 +469,16 @@ export default function MemberDetailPage() {
  const [showTimeline, setShowTimeline] = useState(false)
  const [timelineEvents, setTimelineEvents] = useState<any[]>([])
  const [timelineLoading, setTimelineLoading] = useState(false)
+ //  🧑‍💼 دوسة على تاريخ الإضافة في سجل الرحلة → كان مع سيلز مين ودلوقتي مع مين
+ const [salesOpenIdx, setSalesOpenIdx] = useState<number | null>(null)
+ //  🌐 السجل بيتجاب بلغة الواجهة — لو اللغة اتغيّرت نجيبه تاني
+ useEffect(() => { setTimelineEvents([]) }, [locale])
  const openTimeline = async () => {
  setShowTimeline(true)
  if (timelineEvents.length > 0) return // متحمّل قبل كده
  setTimelineLoading(true)
  try {
- const res = await fetch(`/api/member-timeline?memberId=${memberId}`)
+ const res = await fetch(`/api/member-timeline?memberId=${memberId}&lang=${locale}`)
  const data = await res.json()
  setTimelineEvents(Array.isArray(data.events) ? data.events : [])
  } catch (e) {
@@ -7216,12 +7221,29 @@ export default function MemberDetailPage() {
  </Link>
  ) : ev.title}
  </p>
+ {(ev.type === 'visitor' || ev.type === 'member') ? (
+ <button
+ type="button"
+ data-sales-toggle={ev.type}
+ onClick={() => setSalesOpenIdx(salesOpenIdx === i ? null : i)}
+ aria-expanded={salesOpenIdx === i}
+ title={locale === 'ar' ? 'كان مع سيلز مين ودلوقتي مع مين' : 'Which salesperson, then and now'}
+ className="inline-flex items-center gap-1 text-xs font-mono text-primary-600 dark:text-primary-400 underline decoration-dotted underline-offset-2 hover:text-primary-700"
+ >
+ {new Date(ev.date).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+ <span className="font-sans font-bold">· {locale === 'ar' ? 'السيلز' : 'Sales'}</span>
+ </button>
+ ) : (
  <time className="text-xs text-gray-400 font-mono">
  {new Date(ev.date).toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
  </time>
+ )}
  </div>
  {ev.detail && (
  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{ev.detail}</p>
+ )}
+ {salesOpenIdx === i && (
+ <div className="mt-2"><SalesJourney memberId={memberId} /></div>
  )}
  </li>
  ))}
