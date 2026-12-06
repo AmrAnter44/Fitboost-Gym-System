@@ -126,6 +126,8 @@ function FollowUpsPageContent() {
   const canManageSales = hasPermission('canManageSales')
   //  ✏️ تعديل بيانات الليد (الاسم/الرقم/المصدر) للأدمن والمدير ومسؤول السيلز بس
   const canEditLeads = canEditLeadDetails(user ? { role: user.role, permissions: { canManageSales } } : null)
+  //  🗑️ زرار الحذف بصلاحية «حذف متابعة» بس — الأونر والأدمن دايماً (السيرفر بيرفض كمان)
+  const canDeleteFollowUps = hasPermission('canDeleteFollowUp')
   // 💰 تاب التحصيل/العمولات: الإدارة ومسؤول السيلز، والسيلز لعمولته هو — مش الريسبشن (السيرفر بيطبّق نفس القاعدة)
   const canSeeCollection = canManageSales || user?.role === 'MANAGER' || !!user?.isSales
   //  🧭 شكل زرار في شريط الأقسام (ناف) — المختار بلون واحد للكل
@@ -3793,7 +3795,7 @@ function FollowUpsPageContent() {
                         </button>
                       )}
                       {/* زر حذف - للزوار والدعوات */}
-                      {!isExpired && !isExpiring && !followUp.id.startsWith('dayuse-') && (
+                      {canDeleteFollowUps && !isExpired && !isExpiring && !followUp.id.startsWith('dayuse-') && (
                         <button
                           onClick={() => handleDeleteFollowUp(followUp.id, followUp.visitor.name)}
                           className="text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 px-2 sm:px-3 py-1 rounded bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors duration-200 inline-flex items-center"

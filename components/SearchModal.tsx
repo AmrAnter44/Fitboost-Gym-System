@@ -247,7 +247,13 @@ export default function SearchModal() {
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
   const [lastSearchTime, setLastSearchTime] = useState<Date | null>(null)
-  const [attendanceMessage, setAttendanceMessage] = useState<{type: 'success' | 'error', text: string, staff?: any} | null>(null)
+  const [attendanceMessage, setAttendanceMessage] = useState<{
+    type: 'success' | 'error', text: string, staff?: any
+    /** عنوان مختلف عن «تم التسجيل» / «خطأ» */
+    title?: string
+    /** ➕ كارت عميل المزيد بعد السكان */
+    more?: { clientName: string; coachName?: string; sessionsRemaining?: number; sessionsPurchased?: number; expiryDate?: string }
+  } | null>(null)
   //  📸 سيلفي حضور الموظف — نفس لوجيك صفحة الموظفين (لو «صورة عند الحضور» مفعّلة)
   const [selfieTarget, setSelfieTarget] = useState<{ attendanceId: string, staffName: string } | null>(null)
   //  ref عشان handleSearchById (useCallback) يقرا القيمة الحالية مش القديمة اللي قبل ما الإعدادات توصل
@@ -643,6 +649,63 @@ export default function SearchModal() {
     }
   }
 
+  //  ➕ باركود المزيد: بيبدأ بـ «-» وبعده تليفون العميل → حصة مزيد (مرة واحدة في اليوم)
+  const handleMoreScan = useCallback(async (raw: string, silent: boolean = false) => {
+    const phone = raw.replace(/\D/g, '')
+    //  كل رسالة بتمسح نفسها بس — تايمر سكان قديم مايمسحش رسالة سكان أحدث
+    const showMsg = (msg: NonNullable<typeof attendanceMessage>, ms: number) => {
+      setAttendanceMessage(msg)
+      setTimeout(() => setAttendanceMessage(cur => (cur === msg ? null : cur)), ms)
+    }
+    const finish = () => {
+      setLoading(false)
+      setMemberId('')
+      setTimeout(() => { memberIdRef.current?.focus(); memberIdRef.current?.select() }, 300)
+    }
+    setSearched(false)
+    setResults([])
+    if (!phone) {
+      if (!silent) playAlarmSound()
+      showMsg({ type: 'error', title: tr('سكان المزيد', 'More scan'), text: tr('باركود المزيد مافيهوش رقم تليفون', 'The More barcode has no phone number') }, 5000)
+      finish()
+      return
+    }
+    setLoading(true)
+    setAttendanceMessage(null)
+    try {
+      const res = await fetch('/api/more/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      })
+      const d: any = await res.json().catch(() => ({}))
+      const more = d.found
+        ? { clientName: d.clientName, coachName: d.coachName, sessionsRemaining: d.sessionsRemaining, sessionsPurchased: d.sessionsPurchased, expiryDate: d.expiryDate }
+        : undefined
+      let ok = false
+      let title = tr('سكان المزيد', 'More scan')
+      let text: string
+      if (res.status === 403) text = tr('ليس لديك صلاحية تسجيل حضور المزيد', 'You do not have permission to register More attendance')
+      else if (!d.found) text = d.error || tr('مفيش اشتراك مزيد نشط بالرقم ده', 'No active More subscription for this number')
+      else if (d.status === 'attended') { ok = true; title = tr('اتسجّلت حصة مزيد', 'More session registered'); text = tr(`فاضل ${d.sessionsRemaining} حصة`, `${d.sessionsRemaining} sessions left`) }
+      else if (d.status === 'already') { ok = true; title = tr('اتسجّل النهارده قبل كده', 'Already registered today'); text = tr('مااتخصمش منه حصة تانية', 'No extra session was deducted') }
+      else if (d.status === 'no-sessions') text = tr('خلصت حصص المزيد', 'No More sessions left')
+      else if (d.status === 'expired') text = tr('اشتراك المزيد خلص', 'The More subscription has expired')
+      else if (d.status === 'not-started') text = tr('اشتراك المزيد لسه مابدأش', 'The More subscription has not started yet')
+      else if (d.status === 'payment-required') text = d.message || tr('لازم يدفع الباقي الأول', 'The remaining amount must be paid first')
+      else text = tr('اشتراك المزيد موقوف', 'The More subscription is stopped')
+      if (!silent) { if (ok) playSuccessSound(); else playAlarmSound() }
+      showMsg({ type: ok ? 'success' : 'error', title, text, more }, 8000)
+      setLastSearchTime(new Date())
+    } catch (error) {
+      console.error('More scan error:', error)
+      if (!silent) playAlarmSound()
+      showMsg({ type: 'error', title: tr('سكان المزيد', 'More scan'), text: tr('حدث خطأ في تسجيل حضور المزيد', 'Error registering More attendance') }, 5000)
+    } finally {
+      finish()
+    }
+  }, [playAlarmSound, playSuccessSound])
+
   const handleSearchById = useCallback(async (silent: boolean = false) => {
     if (!memberId.trim()) {
       if (!silent) playAlarmSound()
@@ -650,6 +713,12 @@ export default function SearchModal() {
     }
 
     const inputValue = memberId.trim()
+
+    //  ➕ باركود عميل المزيد بيبدأ بـ «-»
+    if (inputValue.startsWith('-')) {
+      await handleMoreScan(inputValue.slice(1), silent)
+      return
+    }
 
     if (/^\d{9,}$/.test(inputValue)) {
       const numericCode = parseInt(inputValue, 10)
@@ -789,7 +858,7 @@ export default function SearchModal() {
     } finally {
       setLoading(false)
     }
-  }, [memberId, playAlarmSound, playSuccessSound, handleMemberCheckIn, checkMemberStatusAndPlaySound, pushRecentScan])
+  }, [memberId, playAlarmSound, playSuccessSound, handleMemberCheckIn, checkMemberStatusAndPlaySound, pushRecentScan, handleMoreScan])
 
   // Handle search value from barcode (placed after handleSearchById to avoid reference error)
   useEffect(() => {
@@ -807,6 +876,12 @@ export default function SearchModal() {
 
   const handleSearchByName = async (silent: boolean = false) => {
     const query = searchName.trim()
+    if (query.startsWith('-')) {
+      setSearchMode('id')
+      setSearchName('')
+      await handleMoreScan(query.slice(1), silent)
+      return
+    }
     if (!query) {
       if (!silent) playAlarmSound()
       setAttendanceMessage({
@@ -940,6 +1015,77 @@ export default function SearchModal() {
   }
 
   if (!isOpen) return null
+
+  //  صندوق رسالة الحضور / سكان المزيد (بيتعرض فوق أو تحت خانة البحث)
+  const attendanceBox = attendanceMessage ? (
+      <div className={`mb-2 p-2 sm:p-3 rounded-lg ring-1 animate-slideDown ${
+        attendanceMessage.type === 'success'
+          ? 'bg-gradient-to-r from-primary-50 to-primary-100 ring-primary-300 dark:from-primary-950/60 dark:to-primary-900/40 dark:ring-primary-700/70'
+          : 'bg-gradient-to-r from-red-50 to-red-100 ring-red-300 dark:from-red-950/60 dark:to-red-900/40 dark:ring-red-700/70'
+      }`}>
+        <div className="flex items-start gap-2">
+          <div className={`shrink-0 ${attendanceMessage.type === 'success' ? 'text-primary-700 dark:text-primary-400' : 'text-red-700 dark:text-red-400'}`}>
+            {attendanceMessage.type === 'success' ? (
+              <svg className="w-7 h-7 sm:w-8 sm:h-8" {...stroke}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            ) : (
+              <svg className="w-7 h-7 sm:w-8 sm:h-8" {...stroke}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.008v.008H12v-.008z" />
+              </svg>
+            )}
+          </div>
+          <div className="flex-1">
+            <h3 className={`text-sm sm:text-base font-bold mb-0.5 ${
+              attendanceMessage.type === 'success' ? 'text-primary-800 dark:text-white' : 'text-red-800 dark:text-white'
+            }`}>
+              {attendanceMessage.title || (attendanceMessage.type === 'success' ? t('search.registeredSuccessfully') : t('search.registrationError'))}
+            </h3>
+            <p className={`text-xs sm:text-sm font-bold ${
+              attendanceMessage.type === 'success' ? 'text-primary-700 dark:text-white' : 'text-red-700 dark:text-white'
+            }`}>
+              {attendanceMessage.text}
+            </p>
+            {attendanceMessage.staff && (
+              <div className="mt-2 bg-white/90 dark:bg-gray-950/50 rounded-lg p-2 ring-1 ring-black/5 dark:ring-white/10">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{t('nav.employee')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white">{attendanceMessage.staff.name}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{t('nav.position')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white">{getPositionLabel(attendanceMessage.staff.position)}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+            {attendanceMessage.more && (
+              <div data-more-scan-card className="mt-2 bg-white/90 dark:bg-gray-950/50 rounded-lg p-2 ring-1 ring-black/5 dark:ring-white/10">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{tr('عميل المزيد', 'More client')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white">{attendanceMessage.more.clientName}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{tr('الكوتش', 'Coach')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white">{attendanceMessage.more.coachName || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{tr('الحصص الباقية', 'Sessions left')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white tabular-nums"><span dir="ltr">{attendanceMessage.more.sessionsRemaining ?? '—'} / {attendanceMessage.more.sessionsPurchased ?? '—'}</span></p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">{tr('ينتهي', 'Expires')}</p>
+                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-white tabular-nums"><span dir="ltr">{attendanceMessage.more.expiryDate ? (() => { const x = new Date(attendanceMessage.more!.expiryDate!); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` })() : '—'}</span></p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+  ) : null
 
   return (
     //  🔝 طبقة واحدة فوق الفورمز المفتوحة (z-[10000])، وجواها نفس ترتيب النوافذ
@@ -1077,53 +1223,9 @@ export default function SearchModal() {
               {searchMode === 'id' && (
                 <div className="bg-gray-50 dark:bg-gray-700 p-2 sm:p-3 rounded-lg mb-2 border border-primary-200">
                   <div className="mb-2">
-                    {attendanceMessage && (
-                      <div className={`mb-2 p-2 sm:p-3 rounded-lg ring-1 animate-slideDown ${
-                        attendanceMessage.type === 'success'
-                          ? 'bg-gradient-to-r from-green-50 to-green-100 border-green-500'
-                          : 'bg-gradient-to-r from-red-50 to-red-100 border-red-500'
-                      }`}>
-                        <div className="flex items-start gap-2">
-                          <div className={`shrink-0 ${attendanceMessage.type === 'success' ? 'text-green-700' : 'text-red-700'}`}>
-                            {attendanceMessage.type === 'success' ? (
-                              <svg className="w-7 h-7 sm:w-8 sm:h-8" {...stroke}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                              </svg>
-                            ) : (
-                              <svg className="w-7 h-7 sm:w-8 sm:h-8" {...stroke}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.008v.008H12v-.008z" />
-                              </svg>
-                            )}
-                          </div>
-                          <div className="flex-1">
-                            <h3 className={`text-sm sm:text-base font-bold mb-0.5 ${
-                              attendanceMessage.type === 'success' ? 'text-green-800' : 'text-red-800'
-                            }`}>
-                              {attendanceMessage.type === 'success' ? t('search.registeredSuccessfully') : t('search.registrationError')}
-                            </h3>
-                            <p className={`text-xs sm:text-sm font-bold ${
-                              attendanceMessage.type === 'success' ? 'text-green-700' : 'text-red-700'
-                            }`}>
-                              {attendanceMessage.text}
-                            </p>
-                            {attendanceMessage.staff && (
-                              <div className="mt-2 bg-white dark:bg-gray-800/50 rounded-lg p-2">
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div>
-                                    <p className="text-xs text-gray-600 dark:text-gray-300">{t('nav.employee')}</p>
-                                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-gray-100">{attendanceMessage.staff.name}</p>
-                                  </div>
-                                  <div>
-                                    <p className="text-xs text-gray-600 dark:text-gray-300">{t('nav.position')}</p>
-                                    <p className="text-xs sm:text-sm font-bold text-gray-800 dark:text-gray-100">{getPositionLabel(attendanceMessage.staff.position)}</p>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                    {/* رسايل الحضور (موظف) فوق — رسالة سكان المزيد بتظهر تحت خانة البحث */}
+                    {attendanceMessage && !attendanceMessage.more && !attendanceMessage.title && attendanceBox}
+
 
                     <div className="flex gap-2">
                       <div className="flex flex-col gap-1.5 shrink-0 w-12 sm:w-14">
@@ -1170,11 +1272,12 @@ export default function SearchModal() {
                       <div className="flex gap-2 flex-1 min-w-0">
                         <input
                           ref={memberIdRef}
+                          dir="ltr" // ← «-» باركود المزيد يبان في أول الرقم
                           type="text"
                           value={memberId}
                           onChange={(e) => setMemberId(e.target.value)}
                           onKeyPress={handleIdKeyPress}
-                          className="flex-1 min-w-0 px-3 py-2 rounded-lg ring-1 ring-green-300 dark:ring-green-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 text-base sm:text-lg font-bold text-center focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors duration-200"
+                          className="flex-1 min-w-0 px-3 py-2 rounded-lg ring-1 ring-green-300 dark:ring-green-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 text-base sm:text-lg font-bold !text-center focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors duration-200"
                           placeholder={t('search.idPlaceholder')}
                           data-search-input
                           autoFocus
@@ -1205,6 +1308,8 @@ export default function SearchModal() {
                       </p>
                       <OpenGateButton />
                     </div>
+                    {/* ➕ نتيجة سكان المزيد — تحت خانة البحث */}
+                    {attendanceMessage && (attendanceMessage.more || attendanceMessage.title) && <div className="mt-2" data-more-scan-result>{attendanceBox}</div>}
                   </div>
                 </div>
               )}

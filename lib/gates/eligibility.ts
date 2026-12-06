@@ -57,6 +57,11 @@ const EVENT_REASON_AR: Record<string, string> = {
   staff: 'موظف',
   unparsed: 'حدث من غير رقم عضو',
   error: 'حصل خطأ في تسجيل الحدث',
+  //  ➕ عملاء المزيد (lib/gates/more.ts)
+  more: 'دخل باشتراك المزيد',
+  moreExpired: 'اشتراك المزيد خلص 🚫',
+  moreNotStarted: 'اشتراك المزيد لسه مابدأش',
+  moreInactive: 'اشتراك المزيد موقوف',
 }
 
 export const denyReasonText = (r: DenyReason | string): string | undefined =>

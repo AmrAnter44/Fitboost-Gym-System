@@ -14,6 +14,22 @@ import { RECEIPT_TYPES } from '../../../lib/receiptTypes'
 import { getNextReceiptNumber, runReceiptTransaction } from '../../../lib/receiptHelpers'
 import { createAuditLog, getIpAddress, getUserAgent, buildFieldChanges } from '../../../lib/auditLog'
 import { computeUnpaidLockAt } from '../../../lib/sessionPaymentLimit'
+import { getMoreImage, setMoreImage } from '../../../lib/gates/more'
+
+/** 🚪 صورة عميل المزيد (لوش البوابة): مسار صورة من الرفع، أو null لشيلها */
+function cleanImage(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined
+  if (v === null || v === '') return null
+  const s = String(v)
+  return s.startsWith('/') || s.startsWith('data:image/') ? s : undefined
+}
+
+async function saveImageAndSync(more: { moreNumber: number; phone?: string | null; memberId?: string | null }, image: string | null) {
+  if (!(await setMoreImage(more.moreNumber, image))) return
+  //  raw SQL مابيعدّيش من الـ middleware — فبنجبر رفع الوش للبوابة هنا
+  const { syncMoreInBackground } = await import('../../../lib/gates/sync')
+  setTimeout(() => syncMoreInBackground({ moreNumber: more.moreNumber, phone: more.phone ?? null, memberId: more.memberId ?? null }, { forceFace: true }), 2000)
+}
 
 export const dynamic = 'force-dynamic'
 
@@ -90,11 +106,18 @@ export async function GET(request: Request) {
       }
     } catch { /* نكمّل من غير روابط البروفايل */ }
 
+    //  🚪 صور العملاء — raw SQL عشان تشتغل حتى لو الـ Prisma client أقدم من العمود
+    const imageByNo = new Map<number, string>()
+    try {
+      const imgs: any = await prisma.$queryRawUnsafe("SELECT moreNumber, profileImage FROM More WHERE profileImage IS NOT NULL AND profileImage != ''")
+      for (const r of (Array.isArray(imgs) ? imgs : [])) imageByNo.set(Number(r.moreNumber), r.profileImage)
+    } catch { /* العمود لسه مااتضافش */ }
+
     return NextResponse.json(moreSubscriptions.map(sub => {
       const k = phoneKey(sub.phone)
       const linked = sub.memberId && memberIds.has(sub.memberId) ? sub.memberId : null
       const profileMemberId = linked || (k ? byPhone.get(k) || byBackup.get(k) || null : null)
-      return { ...sub, profileMemberId, memberNumber: profileMemberId ? numById.get(profileMemberId) ?? null : null }
+      return { ...sub, profileImage: imageByNo.get(sub.moreNumber) ?? null, profileMemberId, memberNumber: profileMemberId ? numById.get(profileMemberId) ?? null : null }
     }))
   } catch (error: any) {
     console.error('Error fetching More subscriptions:', error)
@@ -145,7 +168,8 @@ export async function POST(request: Request) {
       staffName,
       moreCommissionAmount,  // 💰 عمولة المدرب من الباقة (اختياري)
       packageName,           // 📦 اسم الباقة اللي اتباعت — يظهر في الإيصال
-      sessionsLimitUntilPaid // 🔒 حد الحصص لحد دفع الباقي (اختياري)
+      sessionsLimitUntilPaid, // 🔒 حد الحصص لحد دفع الباقي (اختياري)
+      profileImage           // 🚪 صورة العميل لوش البوابة (اختياري)
     } = body
 
     // تحويل القيم إلى Numbers
@@ -379,6 +403,9 @@ export async function POST(request: Request) {
         timeout: 60000,  // 60 ثانية
       })
 
+      const image = cleanImage(profileImage)
+      if (image) await saveImageAndSync(more, image)
+
       // ✅ Audit log خارج Transaction (غير حرج)
       createAuditLog({
         userId: user.userId,
@@ -510,6 +537,12 @@ export async function PUT(request: Request) {
       where: { moreNumber: parseInt(moreNumber) },
       data: allowedFields
     })
+
+    //  🚪 صورة العميل — بتتحفظ بس لو اتبعتت واتغيّرت
+    const image = cleanImage(updateData.profileImage)
+    if (image !== undefined && image !== (await getMoreImage(updatedMore.moreNumber))) {
+      await saveImageAndSync(updatedMore, image)
+    }
 
     // Audit log
     await createAuditLog({

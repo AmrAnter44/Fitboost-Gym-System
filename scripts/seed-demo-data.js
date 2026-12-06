@@ -120,6 +120,7 @@ async function main() {
       remainingEnabled: true,
       ptFreezeEnabled: true,
       ptUpgradeEnabled: true,
+      ptDowngradeEnabled: true,
       showWebsiteOnReceipts: false,
       cloudBackupEnabled: false,
       salesDailyCallTarget: 30,

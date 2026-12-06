@@ -14,9 +14,13 @@ import { formatDateYMD, calculateDaysBetween } from '@/lib/dateFormatter'
 import PaymentMethodSelector from '@/components/Paymentmethodselector'
 import type { PaymentMethod as PaymentMethodType } from '@/lib/paymentHelpers'
 import { LoadingScreen } from '@/components/Spinner'
-import MoreScanPanel from '@/components/MoreScanPanel'
 import MoreUpgradeForm from '@/components/MoreUpgradeForm'
 import { sessionsLeftBeforePayment } from '@/lib/sessionPaymentLimit'
+import ImageUpload from '@/components/ImageUpload'
+import { memberPhotoUrl } from '@/lib/memberPhoto'
+
+/** 🚪 العضو اللي المزيد مربوط بيه — صورته هي اللي البوابة بتعرفه بيها */
+interface GateMember { id: string; name: string; memberNumber: string; photo: string | null }
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -82,6 +86,8 @@ interface More {
   coachName: string
   coachUserId?: string
   profileMemberId?: string | null
+  memberNumber?: string | number | null
+  profileImage?: string | null  // 🚪 صورة العميل لوش البوابة
   pricePerSession: number
   totalAmount: number
   startDate: string
@@ -140,10 +146,19 @@ export default function MorePage() {
     remainingAmount: 0,
     startDate: '',
     expiryDate: '',
-    notes: ''
+    notes: '',
+    profileImage: ''
   })
   const [editSubmitting, setEditSubmitting] = useState(false)
+  //  📷 الصورة بتترفع / بتتفحص على البوابة — الحفظ يستنى
+  const [imageBusy, setImageBusy] = useState(false)
+  //  🚪 صورة العضو بتظهر أول ما رقم العضوية يتكتب (إضافة) / لما التعديل يتفتح
+  const [gateMember, setGateMember] = useState<GateMember | null>(null)
+  const [gateMemberLookup, setGateMemberLookup] = useState<'idle' | 'searching' | 'notFound'>('idle')
+  const [editGateMember, setEditGateMember] = useState<GateMember | null>(null)
   const [upgradeMore, setUpgradeMore] = useState<More | null>(null)
+  //  ⋯ باقي الإجراءات (زي الـ PT)
+  const [menuMore, setMenuMore] = useState<More | null>(null)
   // 🔒 حد الحصص لحد دفع الباقي — بيتبعت للـ API بس لو الموظف غيّره (عشان الحفظ العادي ما يفكّش القفل)
   const [editSessionsLimit, setEditSessionsLimit] = useState('')
   const [editSessionsLimitTouched, setEditSessionsLimitTouched] = useState(false)
@@ -167,7 +182,8 @@ export default function MorePage() {
     notes: '',
     paymentMethod: 'cash' as string | PaymentMethodType[],
     staffName: '',
-    packageName: ''  // 📦 اسم الباقة اللي اتباعت — يظهر في الإيصال
+    packageName: '',  // 📦 اسم الباقة اللي اتباعت — يظهر في الإيصال
+    profileImage: ''  // 🚪 صورة العميل لوش البوابة
   })
 
   const [sessionFormData, setSessionFormData] = useState({
@@ -430,7 +446,7 @@ export default function MorePage() {
     }
   }
 
-  //  🏊 باركود المزيد (فيه رقم التليفون) — زرار واحد يفتح مودال: معاينة الكود + زرار إرسال على الواتس
+  //  🏊 باركود المزيد: «-» + رقم التليفون — البحث السريع بيعرفه من العلامة ويسجّل حصة مزيد — زرار واحد يفتح مودال: معاينة الكود + زرار إرسال على الواتس
   const [barcodeModal, setBarcodeModal] = useState<{ moreNumber: number; clientName: string; phone: string; barcode: string } | null>(null)
   const [loadingBarcode, setLoadingBarcode] = useState<number | null>(null)  // اللي بيتولّد له الباركود دلوقتي
   const [barcodeSending, setBarcodeSending] = useState(false)                //  جاري الإرسال من داخل المودال
@@ -440,11 +456,11 @@ export default function MorePage() {
     if (!sub.phone) { toast.error(direction === 'rtl' ? 'مفيش رقم تليفون' : 'No phone number'); return }
     setLoadingBarcode(sub.moreNumber)
     try {
-      //  الباركود بيتعمل برقم التليفون (raw) عشان لما يتمسح يتعرف بالرقم
+      //  «-» في الأول عشان البحث السريع يفرّقه عن رقم العضوية والموظف
       const bcRes = await fetch('/api/barcode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: sub.phone.replace(/\D/g, '') })
+        body: JSON.stringify({ text: '-' + sub.phone.replace(/\D/g, '') })
       })
       const bc = await bcRes.json()
       if (!bc.barcode) { toast.error(direction === 'rtl' ? 'فشل توليد الباركود' : 'Barcode failed'); return }
@@ -620,6 +636,16 @@ export default function MorePage() {
 
   const handleOpenEdit = (sub: More) => {
     setEditingMore(sub)
+    setEditGateMember(null)
+    if (settings?.gatesEnabled && sub.profileMemberId && sub.memberNumber != null) {
+      fetch(`/api/members?memberNumber=${encodeURIComponent(String(sub.memberNumber))}`)
+        .then(r => (r.ok ? r.json() : []))
+        .then((arr: any[]) => {
+          const m = Array.isArray(arr) ? arr.find(x => x.id === sub.profileMemberId) : null
+          if (m) setEditGateMember({ id: m.id, name: m.name, memberNumber: String(m.memberNumber), photo: memberPhotoUrl(m.id, m.profileImage) })
+        })
+        .catch(() => {})
+    }
     setEditFormData({
       clientName: sub.clientName,
       phone: sub.phone,
@@ -631,7 +657,8 @@ export default function MorePage() {
       remainingAmount: sub.remainingAmount || 0,
       startDate: formatDateYMD(sub.startDate),
       expiryDate: formatDateYMD(sub.expiryDate),
-      notes: sub.notes || ''
+      notes: sub.notes || '',
+      profileImage: sub.profileImage || ''
     })
     const leftBeforePayment = sessionsLeftBeforePayment(sub)
     setEditSessionsLimit(leftBeforePayment === null ? '' : String(leftBeforePayment))
@@ -726,6 +753,8 @@ export default function MorePage() {
   }
 
   const resetForm = () => {
+    setGateMember(null)
+    setGateMemberLookup('idle')
     setFormData({
       clientName: '',
       phone: '',
@@ -740,7 +769,8 @@ export default function MorePage() {
       notes: '',
       paymentMethod: 'cash',
       staffName: '',
-      packageName: ''
+      packageName: '',
+      profileImage: ''
     })
   }
 
@@ -750,18 +780,22 @@ export default function MorePage() {
       memberNumberDisplay: memberNumber,
       memberId: ''
     }))
+    setGateMember(null)
 
     if (searchTimeoutRef.current) {
       clearTimeout(searchTimeoutRef.current)
     }
 
     if (!memberNumber || memberNumber.trim() === '') {
+      setGateMemberLookup('idle')
       return
     }
 
+    setGateMemberLookup('searching')
+    const wanted = memberNumber.trim()
     searchTimeoutRef.current = setTimeout(async () => {
       try {
-        const response = await fetch(`/api/members?memberNumber=${memberNumber}`)
+        const response = await fetch(`/api/members?memberNumber=${encodeURIComponent(wanted)}`)
         if (response.ok) {
           const members = await response.json()
           if (members && members.length > 0) {
@@ -773,13 +807,54 @@ export default function MorePage() {
               clientName: member.name,
               phone: member.phone
             }))
+            setGateMember({ id: member.id, name: member.name, memberNumber: String(member.memberNumber), photo: memberPhotoUrl(member.id, member.profileImage) })
+            setGateMemberLookup('idle')
             toast.success(locale === 'ar' ? `تم العثور على العضو: ${member.name}` : `Member found: ${member.name}`)
+            return
           }
         }
+        setGateMemberLookup('notFound')
       } catch (error) {
-        // ignore
+        setGateMemberLookup('idle')
       }
-    }, 1500)
+    }, 500)
+  }
+
+  //  🚪 صورة العضو في بلوك «صورة العميل للبوابة»
+  const memberGatePhoto = (m: GateMember | null) => {
+    if (!m) {
+      return (
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          {locale === 'ar' ? 'العميل عضو في الجيم — هيدخل البوابة بصورة عضويته.' : 'This client is a gym member — the gate uses the membership photo.'}
+        </p>
+      )
+    }
+    return (
+      <div data-more-member-photo className="flex items-center gap-4">
+        {m.photo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={m.photo} alt={m.name} className="w-24 h-24 rounded-xl object-cover ring-1 ring-gray-200 dark:ring-gray-700 flex-shrink-0" />
+        ) : (
+          <div className="w-24 h-24 rounded-xl bg-gray-100 dark:bg-gray-700 ring-1 ring-amber-400 flex items-center justify-center flex-shrink-0 text-gray-400">
+            <svg className="w-10 h-10" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" /></svg>
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="font-bold text-gray-900 dark:text-gray-100 truncate">
+            {m.name} <span className="text-primary-600 dark:text-primary-400">#{m.memberNumber}</span>
+          </p>
+          {m.photo ? (
+            <p className="text-sm text-green-700 dark:text-green-400 mt-1">
+              {locale === 'ar' ? 'هيدخل البوابة بصورة عضويته دي — مش محتاج صورة تانية.' : 'The gate will use this membership photo — no extra photo needed.'}
+            </p>
+          ) : (
+            <p data-more-member-no-photo className="text-sm font-bold text-amber-700 dark:text-amber-400 mt-1">
+              {locale === 'ar' ? 'العضو ده مالوش صورة في العضوية، فالبوابة مش هتعرفه. ضيف صورته من صفحة العضو.' : 'This member has no membership photo, so the gate cannot recognize them. Add a photo from the member page.'}
+            </p>
+          )}
+        </div>
+      </div>
+    )
   }
 
   const handleStaffChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -933,13 +1008,6 @@ export default function MorePage() {
 
       {/* Search & Filters card */}
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-5 mb-6" dir={direction}>
-        {/* 🔦 لوحة سكان المزيد — ظاهرة على طول جوّه الكارت فوق خانة البحث، 50% في النص */}
-        {hasPermission('canRegisterMoreAttendance') && (
-          <div className="mb-4 w-1/2 mx-auto">
-            <MoreScanPanel autoFocus />
-          </div>
-        )}
-
         <div className="mb-5">
           <div className="relative">
             <span className="pointer-events-none absolute inset-y-0 start-0 ps-3 flex items-center text-gray-400">
@@ -1324,13 +1392,13 @@ export default function MorePage() {
                     </div>
                   )}
 
-                  {/* Action Buttons */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  {/* Action Buttons — حضور + تجديد + ⋯ (الباقي في القايمة زي الـ PT) */}
+                  <div className="grid grid-cols-5 gap-2 pt-1">
                     <button
                       onClick={() => handleQuickAttendance(sub.moreNumber)}
                       disabled={noSessions || expired || inactive || paymentLocked}
                       title={paymentLocked ? (locale === 'ar' ? 'مقفول — العميل استخدم الحصص المسموحة ولازم يدفع الباقي عشان يكمل' : 'Locked — the client used the allowed sessions and must pay the remaining to continue') : undefined}
-                      className="inline-flex items-center justify-center gap-1.5 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 disabled:opacity-60 disabled:cursor-not-allowed font-bold"
+                      className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 disabled:opacity-60 disabled:cursor-not-allowed font-bold"
                     >
                       {IconCheck}
                       <span>{locale === 'ar' ? 'حضور' : 'Attend'}</span>
@@ -1343,57 +1411,23 @@ export default function MorePage() {
                         })
                         setShowRenewForm(true)
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 bg-primary-500 hover:bg-primary-600 text-primary-contrast py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
+                      className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-primary-500 hover:bg-primary-600 text-primary-contrast py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
                     >
                       {IconRefresh}
                       <span>{locale === 'ar' ? 'تجديد' : 'Renew'}</span>
                     </button>
-                    {/* ترقية — مش متاحة للاشتراك المنتهي (لازم يجدّد) ولا للكوتش */}
-                    {user?.role !== 'COACH' && !expired && !inactive && (
-                      <button
-                        onClick={() => setUpgradeMore(sub)}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
-                      >
-                        <svg className="w-5 h-5" {...stroke} aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18"/></svg>
-                        <span>{locale === 'ar' ? 'ترقية' : 'Upgrade'}</span>
-                      </button>
-                    )}
-                    {(sub.remainingAmount || 0) > 0 && (
-                      <button
-                        onClick={() => handleOpenPayment(sub)}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
-                      >
-                        {IconWallet}
-                        <span>
-                          {locale === 'ar' ? 'دفع الباقي' : 'Pay Remaining'} ({(sub.remainingAmount || 0).toFixed(0)} {t('members.egp')})
-                        </span>
-                      </button>
-                    )}
-                    {/* 🏊 زرار واحد: يفتح مودال فيه الباركود + زرار إرسال على الواتس */}
                     <button
-                      onClick={() => handleShowBarcode(sub)}
-                      disabled={loadingBarcode === sub.moreNumber || !sub.phone}
-                      className="col-span-2 inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold disabled:opacity-60 disabled:cursor-not-allowed"
+                      onClick={() => setMenuMore(sub)}
+                      aria-label={locale === 'ar' ? 'باقي الإجراءات' : 'More actions'}
+                      title={locale === 'ar' ? 'باقي الإجراءات' : 'More actions'}
+                      data-more-actions-btn
+                      className="col-span-1 relative inline-flex items-center justify-center bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 py-2 rounded-lg text-sm font-bold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                     >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 4.875v14.25M6.75 4.875v14.25M10.5 4.875v14.25M14.25 4.875v14.25M17.25 4.875v14.25M20.25 4.875v14.25" /></svg>
-                      <span>{loadingBarcode === sub.moreNumber ? (locale === 'ar' ? 'جاري التحضير...' : 'Preparing...') : (locale === 'ar' ? 'إرسال الكود عبر الواتس' : 'Send code via WhatsApp')}</span>
+                      <svg {...stroke} className="w-5 h-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 12h.008v.008H6.75V12zm5.25 0h.008v.008H12V12zm5.25 0h.008v.008h-.008V12z"/></svg>
+                      {(sub.remainingAmount || 0) > 0 && (
+                        <span className="absolute top-1 end-1 w-2 h-2 rounded-full bg-orange-500" aria-hidden="true" />
+                      )}
                     </button>
-                    <button
-                      onClick={() => handleOpenEdit(sub)}
-                      className="inline-flex items-center justify-center gap-1.5 bg-primary-500 hover:bg-primary-600 text-primary-contrast py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
-                    >
-                      {IconEdit}
-                      <span>{locale === 'ar' ? 'تعديل' : 'Edit'}</span>
-                    </button>
-                    {hasPermission('canDeleteMore') && (
-                      <button
-                        onClick={() => handleDeleteSubscription(sub.moreNumber)}
-                        className="inline-flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white py-2 rounded-lg text-sm transition-colors duration-200 font-bold"
-                      >
-                        {IconTrash}
-                        <span>{locale === 'ar' ? 'حذف الاشتراك' : 'Delete'}</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>
@@ -1401,6 +1435,78 @@ export default function MorePage() {
           })}
         </div>
       )}
+
+      {/* ⋯ باقي الإجراءات — action sheet (زي الـ PT) */}
+      {menuMore && (() => {
+        const m = menuMore
+        const mExpired = isExpired(m.expiryDate)
+        const close = () => setMenuMore(null)
+        return (
+          <div
+            className="fixed inset-0 z-[10001] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-backdrop-in"
+            onClick={(e) => { if (e.target === e.currentTarget) close() }}
+            data-more-actions-menu
+          >
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" dir={direction}>
+              <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-700">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-gray-900 dark:text-gray-100 truncate">{m.clientName}</h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">{locale === 'ar' ? 'مزيد' : 'More'} #{m.moreNumber}</p>
+                </div>
+                <button
+                  onClick={close}
+                  aria-label={locale === 'ar' ? 'إغلاق' : 'Close'}
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                >
+                  <svg {...stroke} className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+
+              <div className="p-3 flex flex-col gap-2">
+                {/* دفع الباقي — أول حاجة لو عليه فلوس */}
+                {(m.remainingAmount || 0) > 0 && (
+                  <button onClick={() => { close(); handleOpenPayment(m) }} className="w-full py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200 bg-orange-600 hover:bg-orange-700 text-white">
+                    {IconWallet}
+                    <span>{locale === 'ar' ? 'دفع الباقي' : 'Pay Remaining'} ({(m.remainingAmount || 0).toFixed(0)} {t('members.egp')})</span>
+                  </button>
+                )}
+
+                {/* ترقية — مش متاحة للاشتراك المنتهي (لازم يجدّد) ولا للكوتش */}
+                {user?.role !== 'COACH' && !mExpired && m.isActive && (
+                  <button onClick={() => { close(); setUpgradeMore(m) }} className="w-full py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200 bg-orange-600 hover:bg-orange-700 text-white">
+                    <svg {...stroke} className="w-5 h-5 flex-shrink-0" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18"/></svg>
+                    <span>{locale === 'ar' ? 'ترقية' : 'Upgrade'}</span>
+                  </button>
+                )}
+
+                {/* 🏊 الكود: مودال فيه الباركود + زرار إرسال على الواتس */}
+                <button
+                  onClick={() => { close(); handleShowBarcode(m) }}
+                  disabled={loadingBarcode === m.moreNumber || !m.phone}
+                  className="w-full py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200 bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 4.875v14.25M6.75 4.875v14.25M10.5 4.875v14.25M14.25 4.875v14.25M17.25 4.875v14.25M20.25 4.875v14.25" /></svg>
+                  <span>{locale === 'ar' ? 'إرسال الكود عبر الواتس' : 'Send code via WhatsApp'}</span>
+                </button>
+
+                {/* تعديل */}
+                <button onClick={() => { close(); handleOpenEdit(m) }} className="w-full py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200 bg-primary-500 hover:bg-primary-600 text-primary-contrast">
+                  {IconEdit}
+                  <span>{locale === 'ar' ? 'تعديل' : 'Edit'}</span>
+                </button>
+
+                {/* حذف */}
+                {hasPermission('canDeleteMore') && (
+                  <button onClick={() => { close(); handleDeleteSubscription(m.moreNumber) }} className="w-full py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200 bg-red-600 hover:bg-red-700 text-white">
+                    {IconTrash}
+                    <span>{locale === 'ar' ? 'حذف الاشتراك' : 'Delete'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Upgrade Modal */}
       {upgradeMore && (
@@ -1695,6 +1801,28 @@ export default function MorePage() {
                   className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
                 />
               </div>
+              {settings?.gatesEnabled && (
+                <div data-more-photo className="md:col-span-2 rounded-lg ring-1 ring-gray-200 dark:ring-gray-700 p-4">
+                  <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">
+                    {locale === 'ar' ? '📷 صورة العميل للبوابة' : '📷 Client photo for the gate'}
+                  </label>
+                  {editingMore.profileMemberId ? (
+                    memberGatePhoto(editGateMember)
+                  ) : (
+                    <>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                        {locale === 'ar' ? 'البوابة بتعرف العميل بوشه — من غير صورة مش هيقدر يدخل منها.' : 'The gate recognizes the client by face — without a photo they cannot enter through it.'}
+                      </p>
+                      <ImageUpload
+                        gateCapture
+                        currentImage={editFormData.profileImage || null}
+                        onImageChange={(url) => setEditFormData(prev => ({ ...prev, profileImage: url || '' }))}
+                        onBusyChange={setImageBusy}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
               <div className="md:col-span-2">
                 <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">{locale === 'ar' ? 'ملاحظات' : 'Notes'}</label>
                 <textarea
@@ -1709,7 +1837,7 @@ export default function MorePage() {
             <div className="p-5 border-t border-gray-200 dark:border-gray-700 flex gap-3 sticky bottom-0 bg-white dark:bg-gray-800">
               <button
                 onClick={handleSaveEdit}
-                disabled={editSubmitting}
+                disabled={editSubmitting || imageBusy}
                 autoFocus
                 className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-primary-500 hover:bg-primary-600 text-primary-contrast font-bold rounded-lg transition-colors duration-200 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900"
               >
@@ -1906,10 +2034,24 @@ export default function MorePage() {
                     className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
                     placeholder="1234"
                   />
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center gap-1.5">
-                    {IconLightbulb}
-                    <span>{locale === 'ar' ? 'سيتم ملء الاسم والهاتف تلقائياً' : 'Name and phone will autofill'}</span>
-                  </p>
+                  {gateMemberLookup === 'notFound' ? (
+                    <p data-member-not-found className="text-xs font-bold text-red-600 dark:text-red-400 mt-1">
+                      {locale === 'ar' ? 'مفيش عضو بالرقم ده' : 'No member with this number'}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center gap-1.5">
+                      {IconLightbulb}
+                      <span>
+                        {gateMemberLookup === 'searching'
+                          ? (locale === 'ar' ? 'بدوّر على العضو...' : 'Looking up the member...')
+                          : settings?.gatesEnabled
+                            ? (locale === 'ar' ? 'سيتم ملء الاسم والهاتف وصورة البوابة تلقائياً' : 'Name, phone and gate photo will autofill')
+                            : (locale === 'ar' ? 'سيتم ملء الاسم والهاتف تلقائياً' : 'Name and phone will autofill')}
+                      </span>
+                    </p>
+                  )}
+                  {/* 🚪 صورة العضو جنب رقم العضوية على طول */}
+                  {settings?.gatesEnabled && gateMember && <div className="mt-2">{memberGatePhoto(gateMember)}</div>}
                 </div>
 
                 <div>
@@ -2078,6 +2220,29 @@ export default function MorePage() {
                 </div>
               )}
 
+              {settings?.gatesEnabled && (
+                <div data-more-photo className="rounded-lg ring-1 ring-gray-200 dark:ring-gray-700 p-4">
+                  <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">
+                    {locale === 'ar' ? '📷 صورة العميل للبوابة' : '📷 Client photo for the gate'}
+                  </label>
+                  {formData.memberId ? (
+                    memberGatePhoto(null)
+                  ) : (
+                    <>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                        {locale === 'ar' ? 'البوابة بتعرف العميل بوشه — من غير صورة مش هيقدر يدخل منها.' : 'The gate recognizes the client by face — without a photo they cannot enter through it.'}
+                      </p>
+                      <ImageUpload
+                        gateCapture
+                        currentImage={formData.profileImage || null}
+                        onImageChange={(url) => setFormData(prev => ({ ...prev, profileImage: url || '' }))}
+                        onBusyChange={setImageBusy}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">{t('more.notes')}</label>
                 <textarea
@@ -2092,7 +2257,7 @@ export default function MorePage() {
               <div className="flex gap-3">
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || imageBusy}
                   className="flex-1 inline-flex items-center justify-center gap-2 bg-primary-500 hover:bg-primary-600 text-primary-contrast font-bold py-2.5 rounded-lg transition-colors duration-200 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900"
                 >
                   {loading ? IconSpinner : IconSave}

@@ -8,6 +8,8 @@ import { prisma } from '../prisma'
 import { evaluateEligibility } from './eligibility'
 import { syncMemberFreeze } from '../freezeSchedule'
 import { STAFF_EMPLOYEE_BASE } from './sync'
+import { loadMoreLinks, pickMoreForEntry, moreDenyReason, isMoreEmployeeNo, type MoreRow } from './more'
+
 
 /** فرق أقل من كده بين ساعة الجهاز والسيستم = عادي */
 export const CLOCK_TOLERANCE_MS = 2 * 60_000
@@ -125,6 +127,19 @@ async function record(e: GateEntry): Promise<RecordResult> {
     try { if (await syncMemberFreeze(member.id)) member = await findMember(employeeNo) } catch { /* ignore */ }
   }
   if (!member) {
+    //  ➕ عميل مزيد مش عضو: يدخل طول ما تاريخ اشتراكه ماخلصش — الحصص بتتخصم من الريسبشن/الكوتش مش هنا
+    if (isMoreEmployeeNo(employeeNo)) {
+      const client = (await loadMoreLinks()).clients.find(c => c.employeeNo === employeeNo)
+      if (client) {
+        const target = pickMoreForEntry(client.rows, eventTime)
+        const allowed = e.verdict ?? !!target
+        let reason = 'ok'
+        if (!allowed) reason = target ? 'deviceRefused' : moreDenyReason(client.rows, eventTime)
+        else if (!target) reason = moreDenyReason(client.rows, eventTime)
+        await prisma.gateEvent.create({ data: { ...base, allowed, reason } })
+        return allowed ? 'allowed' : 'denied'
+      }
+    }
     //  👔 الموظف: الباب بيفتح له والحدث بيتسجّل — من غير حضور (حضور الموظفين بالباركود زي ما هو)
     if (await isStaffNo(employeeNo)) {
       const allowed = e.verdict ?? true
@@ -136,10 +151,17 @@ async function record(e: GateEntry): Promise<RecordResult> {
   }
 
   //  حكم الجهاز له الأولوية — هو اللي فتح الباب فعلاً. وحكم السيستم بيوضّح السبب.
-  const eligibility = evaluateEligibility(member, eventTime)
+  let eligibility = evaluateEligibility(member, eventTime)
+  //  ➕ العضوية مش صالحة بس عنده مزيد صالح → يدخل بالمزيد (المحظور لأ)
+  let moreEntry: MoreRow | null = null
+  if (!eligibility.allowed && eligibility.reason !== 'banned') {
+    const rows = (await loadMoreLinks()).byMember.get(member.id) ?? []
+    moreEntry = pickMoreForEntry(rows, eventTime)
+    if (moreEntry) eligibility = { allowed: true }
+  }
   const allowed = e.verdict ?? eligibility.allowed
   const late = now.getTime() - eventTime.getTime() > LATE_MS
-  let reason = 'ok'
+  let reason = moreEntry ? 'more' : 'ok'
   if (!allowed) reason = eligibility.allowed ? 'deviceRefused' : eligibility.reason!
   //  الباب فتح لحد المفروض ممنوع: بنسيب السبب عشان يبان في التقرير
   else if (!eligibility.allowed && !late) reason = eligibility.reason!
@@ -148,6 +170,8 @@ async function record(e: GateEntry): Promise<RecordResult> {
   await prisma.$transaction(async tx => {
     await tx.gateEvent.create({ data: { ...base, memberId: member.id, allowed, reason } })
     if (!allowed) return
+    //  دخل بالمزيد: مش حضور عضوية، والحصة بتتخصم من الريسبشن/الكوتش مش من البوابة
+    if (moreEntry) return
 
     //  مرة واحدة في اليوم — نفس قاعدة تسجيل الحضور من الريسبشن
     const dayStart = new Date(eventTime); dayStart.setHours(0, 0, 0, 0)

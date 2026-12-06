@@ -22,6 +22,7 @@ import LoadingSkeleton from '../../components/LoadingSkeleton'
 import PTRenewalForm from '../../components/PTRenewalForm'
 import PTFreezeForm from '../../components/PTFreezeForm'
 import PTUpgradeForm from '../../components/PTUpgradeForm'
+import PTDowngradeForm from '../../components/PTDowngradeForm'
 import { isDueDatePassed } from '../../lib/ptDueDate'
 import { LoadingScreen } from '../../components/Spinner'
 import { createWhatsAppUrl } from '@/lib/whatsappHelper'
@@ -212,6 +213,7 @@ function PTPageContent() {
   const [ptHistoryLoading, setPtHistoryLoading] = useState(false)
   const [freezeSession, setFreezeSession] = useState<PTSession | null>(null)
   const [upgradeSession, setUpgradeSession] = useState<PTSession | null>(null)
+  const [downgradeSession, setDowngradeSession] = useState<PTSession | null>(null)
   //  مودال متابعة الواتساب للاشتراكات المنتهية
   const [showTemplateModal, setShowTemplateModal] = useState(false)
   const [selectedSessionForTemplate, setSelectedSessionForTemplate] = useState<PTSession | null>(null)
@@ -2435,6 +2437,18 @@ function PTPageContent() {
                 </button>
               )}
 
+              {/* ⬇️ داون جريد — لباقة أرخص (إعداد لوحده، ومحتاج صلاحية تعديل PT) */}
+              {settings.ptDowngradeEnabled && menuSession.ptNumber >= 0 && !isExpired(menuSession) && user?.role !== 'COACH' && hasPermission('canEditPT') && (
+                <button
+                  onClick={() => { const s = menuSession; setMenuSession(null); setDowngradeSession(s) }}
+                  className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 px-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors duration-200"
+                  data-pt-downgrade-btn
+                >
+                  <svg {...stroke} className="w-5 h-5 flex-shrink-0"><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 13.5L12 21m0 0l-7.5-7.5M12 21V3"/></svg>
+                  <span>{locale === 'ar' ? 'داون جريد' : 'Downgrade'}</span>
+                </button>
+              )}
+
               {/* تعديل */}
               <button
                 onClick={() => { const s = menuSession; setMenuSession(null); handleEdit(s) }}
@@ -2617,6 +2631,24 @@ function PTPageContent() {
               locale === 'ar'
                 ? `تم الترقية — المدفوع: ${res.upgradeFee} ج`
                 : `Upgraded — paid: ${res.upgradeFee} EGP`
+            )
+            queryClient.invalidateQueries({ queryKey: ['receipts'] })
+          }}
+        />
+      )}
+
+      {/* ⬇️ Downgrade Modal */}
+      {downgradeSession && (
+        <PTDowngradeForm
+          session={downgradeSession as any}
+          onClose={() => setDowngradeSession(null)}
+          onSuccess={(res) => {
+            refetchSessions()
+            setDowngradeSession(null)
+            toast.success(
+              locale === 'ar'
+                ? `تم الداون جريد لـ «${res.newPackage}» — فاضل ${res.newSessionsRemaining} حصة${res.refundAmount > 0 ? ` — مرتجع ${res.refundAmount} ج` : ''}`
+                : `Downgraded to "${res.newPackage}" — ${res.newSessionsRemaining} sessions left${res.refundAmount > 0 ? ` — refund ${res.refundAmount} EGP` : ''}`
             )
             queryClient.invalidateQueries({ queryKey: ['receipts'] })
           }}

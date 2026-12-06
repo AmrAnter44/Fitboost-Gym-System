@@ -654,6 +654,7 @@ function migrateDatabase(dbPath) {
       // 💪 مميزات اشتراك PT (فريز/ترقية) — غيابها بيفشّل قراءة الإعدادات وترقية الـ PT
       { col: 'ptFreezeEnabled',            def: 'INTEGER NOT NULL DEFAULT 0' },
       { col: 'ptUpgradeEnabled',           def: 'INTEGER NOT NULL DEFAULT 0' },
+      { col: 'ptDowngradeEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' }, // ⬇️ داون جريد باقة PT
       { col: 'moreUpgradeEnabled',         def: 'INTEGER NOT NULL DEFAULT 0' }, // ترقية باقة المزيد
       // 💆 مواعيد تشغيل الاسبا — يمنع الحجز بره الميعاد (السيستم + الأبليكشن)
       { col: 'spaOpenTime',                def: "TEXT DEFAULT '10:00'" },
@@ -1871,6 +1872,11 @@ function migrateDatabase(dbPath) {
       if (tableExists(db, table) && !columnExists(db, table, 'unpaidSessionsLockAt')) {
         db.prepare(`ALTER TABLE ${table} ADD COLUMN unpaidSessionsLockAt INTEGER`).run();
       }
+    }
+
+    // 🚪 More.profileImage — صورة عميل المزيد لوش البوابة
+    if (tableExists(db, 'More') && !columnExists(db, 'More', 'profileImage')) {
+      db.prepare('ALTER TABLE More ADD COLUMN profileImage TEXT').run();
     }
 
     // ✅ PTSession — أعمدة الحضور/التوقيع/الجلسات المجانية

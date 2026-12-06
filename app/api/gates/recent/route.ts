@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/auth'
 import { denyReasonText, type DenyReason } from '@/lib/gates/eligibility'
+import { moreClientsByNo } from '@/lib/gates/more'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,6 +48,8 @@ export async function GET(request: Request) {
         })
       : []
     const byId = new Map(members.map(m => [m.id, m]))
+    //  ➕ عملاء المزيد اللي مش أعضاء
+    const moreByNo = await moreClientsByNo(events.filter(e => !e.memberId).map(e => e.employeeNo)).catch(() => new Map())
 
     return NextResponse.json({
       success: true,
@@ -68,6 +71,7 @@ export async function GET(request: Request) {
             ? { id: m.id, name: m.name, memberNumber: m.memberNumber, phone: m.phone,
                 expiryDate: m.expiryDate, profileImage: m.profileImage }
             : null,
+          moreClient: !m && e.employeeNo && moreByNo.has(e.employeeNo) ? moreByNo.get(e.employeeNo) : null,
         }
       }),
     })

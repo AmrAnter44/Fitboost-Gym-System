@@ -11,6 +11,7 @@ import TrendIndicator from '@/components/TrendIndicator'
 import { DashboardSkeleton } from '@/components/LoadingSkeleton'
 import DashboardSmartSearch from '@/components/DashboardSmartSearch'
 import ConfirmDialog from '@/components/ConfirmDialog'
+import SalesTargetCard from '@/components/SalesTargetCard'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
@@ -903,6 +904,9 @@ export default function HomePage() {
             )}
           </div>
         )}
+
+        {/*  🎯 تارجت الشهر — لموظف السيلز */}
+        {user?.isSales && <SalesTargetCard staffId={user.staffId} />}
 
         <DashboardCharts
           revenueChartData={revenueChartData}

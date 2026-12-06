@@ -24,6 +24,8 @@ export interface GateEvent {
     expiryDate: string | null;
     profileImage: string | null;
   } | null;
+  /** ➕ عميل مزيد مش عضو */
+  moreClient?: { name: string; phone: string | null; image: string | null } | null;
 }
 
 const POLL_MS = 3000;

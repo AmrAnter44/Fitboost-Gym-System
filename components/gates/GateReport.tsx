@@ -19,6 +19,8 @@ interface GateEventRow {
   staffName?: string | null;
   gateName: string | null;
   member: { id: string; name: string; memberNumber: string | null; phone: string | null } | null;
+  /** ➕ عميل مزيد مش عضو */
+  moreClient?: { name: string; phone: string | null } | null;
 }
 
 interface Stats {
@@ -173,6 +175,11 @@ export default function GateReport() {
                         {e.member.name}
                         <span className="text-gray-400 font-normal"> #{e.member.memberNumber}</span>
                       </a>
+                    ) : e.moreClient ? (
+                      <a href="/more" data-gate-more-client className="text-primary-700 dark:text-primary-400 hover:underline font-semibold">
+                        ➕ {e.moreClient.name}
+                        <span className="text-gray-400 font-normal"> ({tr('مزيد', 'More')})</span>
+                      </a>
                     ) : e.reason === 'staff' ? (
                       <span className="font-semibold text-gray-700 dark:text-gray-200">
                         👔 {e.staffName || e.employeeNo}
@@ -185,10 +192,10 @@ export default function GateReport() {
                     )}
                   </td>
                   <td className="py-2">
-                    {e.allowed && e.reason && e.reason !== 'ok' && e.reason !== 'staff' ? (
+                    {e.allowed && e.reason && e.reason !== 'ok' && e.reason !== 'staff' && e.reason !== 'more' ? (
                       <span className="text-red-600 dark:text-red-400 font-semibold">{tr('دخل رغم إن: ', 'Entered despite: ')}{e.reasonText || e.reason}</span>
                     ) : e.allowed ? (
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{tr('دخل', 'Entered')}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{e.reason === 'more' ? tr('دخل بالمزيد', 'Entered with More') : tr('دخل', 'Entered')}</span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-400">{e.reasonText || e.reason || tr('مرفوض', 'Denied')}</span>
                     )}

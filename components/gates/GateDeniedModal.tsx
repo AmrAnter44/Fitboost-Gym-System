@@ -22,6 +22,8 @@ export default function GateDeniedModal({ event, onClose, onOpenMember }: Props)
   const dateLocale = locale === 'ar' ? 'ar-EG' : 'en-US';
 
   const m = event.member;
+  //  ➕ عميل مزيد مش عضو
+  const mc = !m ? event.moreClient : null;
   const expired = m?.expiryDate ? new Date(m.expiryDate) : null;
 
   return (
@@ -45,9 +47,9 @@ export default function GateDeniedModal({ event, onClose, onOpenMember }: Props)
 
         <div className="p-5">
           <div className="flex items-center gap-3 mb-4">
-            {m?.profileImage ? (
+            {(m?.profileImage || mc?.image) ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={m.profileImage} alt="" className="w-14 h-14 rounded-full object-cover" />
+              <img src={(m?.profileImage || mc?.image)!} alt="" className="w-14 h-14 rounded-full object-cover" />
             ) : (
               <div className="w-14 h-14 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-400">
                 <svg {...stroke} className="w-7 h-7"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.5 20.1a7.5 7.5 0 0 1 15 0" /></svg>
@@ -60,6 +62,14 @@ export default function GateDeniedModal({ event, onClose, onOpenMember }: Props)
                   <p className="text-sm text-gray-500 dark:text-gray-400">
                     {tr('رقم العضوية', 'Member #')} {m.memberNumber}
                     {m.phone && <span className="ms-2 font-mono" dir="ltr">{m.phone}</span>}
+                  </p>
+                </>
+              ) : mc ? (
+                <>
+                  <p data-gate-more-client className="font-bold text-gray-900 dark:text-gray-100 truncate">{mc.name}</p>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    {tr('عميل مزيد', 'More client')}
+                    {mc.phone && <span className="ms-2 font-mono" dir="ltr">{mc.phone}</span>}
                   </p>
                 </>
               ) : (
@@ -82,7 +92,7 @@ export default function GateDeniedModal({ event, onClose, onOpenMember }: Props)
                 {tr('انتهى في', 'Expired on')} {expired.toLocaleDateString(dateLocale)}
               </p>
             )}
-            {!m && (
+            {!m && !mc && (
               <p className="text-xs text-amber-800 dark:text-amber-300 mt-1 leading-relaxed">
                 {tr('الرقم ده متسجّل على الجهاز بس مش موجود في السيستم — غالبًا اتسجّل برقم غلط.', 'This number is enrolled on the device but not in the system — probably enrolled with a wrong number.')}
               </p>

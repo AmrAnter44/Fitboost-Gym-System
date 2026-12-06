@@ -196,8 +196,11 @@ export default function StaffPage() {
     // Per-day times when shift is variable: { Sunday: {start, end}, Monday: {...}, ... }
     dailyShiftTimes: {} as Record<string, { start: string; end: string }>,
     coachTarget: 0, //  التارجت الشهري للكوتش (بالجنيه)
+    salesTarget: 0, //  🎯 التارجت الشهري للسيلز (بالجنيه) — للإدارة ومسؤول السيلز بس
     profileImage: '', //  📷 صورة الموظف — بتترفع للبوابة
   })
+  //  🎯 تارجت السيلز: الإدارة ومسؤول السيلز بس (السيرفر بيرفض غيرهم)
+  const canEditSalesTarget = isAdmin || hasPermission('canManageSales')
 
   //  🚪 خانة صورة الموظف بتظهر بس لو فيه بوابة مفعّلة
   const [gatesOn, setGatesOn] = useState(false)
@@ -463,6 +466,7 @@ const handleSelfieCapture = async (file: File) => {
       shiftEndTime: '',
       dailyShiftTimes: {},
       coachTarget: 0,
+      salesTarget: 0,
       profileImage: '',
     })
     setShowOtherPosition(false)
@@ -515,6 +519,7 @@ const handleSelfieCapture = async (file: File) => {
       shiftEndTime,
       dailyShiftTimes,
       coachTarget: (staffMember as any).coachTarget || 0,
+      salesTarget: (staffMember as any).salesTarget || 0,
       profileImage: staffMember.profileImage || '',
     })
     setShowOtherPosition(false)
@@ -632,8 +637,14 @@ const handleSelfieCapture = async (file: File) => {
       const staffNumber = parseInt(numericCode, 10) - 100000000
       const staffCodeWithS = `s${staffNumber.toString().padStart(3, '0')}`
 
-      const { salary: _salary, weeklyOffDays, shiftIsVariable, dailyShiftTimes, ...formDataRest } = formData
-      const safeFormDataBase = isAdmin ? { ...formDataRest, salary: formData.salary } : formDataRest
+      const { salary: _salary, salesTarget, weeklyOffDays, shiftIsVariable, dailyShiftTimes, ...formDataRest } = formData
+      const isSalesPos = finalPosition.split(',').map(p => p.trim()).includes('sales')
+      const safeFormDataBase = {
+        ...formDataRest,
+        ...(isAdmin ? { salary: formData.salary } : {}),
+        //  🎯 بيتبعت بس من الإدارة/مسؤول السيلز ولموظف سيلز
+        ...(canEditSalesTarget && isSalesPos ? { salesTarget } : {}),
+      }
       const body = editingStaff
         ? { id: editingStaff.id, ...safeFormDataBase, position: finalPosition, staffCode: staffCodeWithS }
         : { ...safeFormDataBase, position: finalPosition, staffCode: staffCodeWithS }
@@ -1174,6 +1185,29 @@ const handleSelfieCapture = async (file: File) => {
                   />
                   <p className="text-xs text-purple-600 dark:text-purple-400 mt-1">
                     💡 {tr('إجمالي الإيراد المطلوب شهرياً من الـ subscriptions اللي بيعها المدرب', 'Total monthly revenue required from subscriptions sold by the coach')}
+                  </p>
+                </div>
+              )}
+
+              {/*  🎯 التارجت الشهري للسيلز — للإدارة ومسؤول السيلز، ولموظف وظيفته سيلز */}
+              {canEditSalesTarget && (formData.position?.split(',') || []).map(p => p.trim()).includes('sales') && (
+                <div data-sales-target-field>
+                  <label className="block text-sm font-bold mb-2 text-green-700 dark:text-green-300 inline-flex items-center gap-1.5">
+                    🎯 {tr('التارجت الشهري للسيلز (ج.م)', 'Sales monthly target (EGP)')}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={formData.salesTarget || ''}
+                    onChange={(e) =>
+                      setFormData({ ...formData, salesTarget: parseFloat(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border-2 border-green-200 dark:border-green-700 bg-green-50/50 dark:bg-green-900/10 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors duration-200 font-bold"
+                    placeholder={tr('مثلاً: 50000', 'e.g. 50000')}
+                  />
+                  <p className="text-xs text-green-700 dark:text-green-400 mt-1">
+                    💡 {tr('المطلوب يحصّله في الشهر — بيظهرله في لوحة التحكم بتاعته قصاد اللي حصّله', 'What they should collect each month — shown on their dashboard against what they collected')}
                   </p>
                 </div>
               )}

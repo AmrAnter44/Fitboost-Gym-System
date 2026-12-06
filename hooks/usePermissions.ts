@@ -42,7 +42,7 @@ async function fetchAuthState(): Promise<Omit<AuthState, 'loading'>> {
           canViewFollowUps: true,
           canCreateFollowUp: true,
           canEditFollowUp: true,
-          canDeleteFollowUp: true,
+          //  🗑️ «حذف متابعة» مش تلقائي — بيمشي على الصلاحية اللي الإدارة فاتحاها
           canViewMembers: true,
           canViewVisitors: true,
           canCreateVisitor: true,

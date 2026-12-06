@@ -300,6 +300,7 @@ function ReceiptsPageContent() {
  'newPT': `${t('receipts.types.newPT')}`,
  'ptRenewal': `${t('receipts.types.ptRenewal')}`,
  'ptDayUse': `${t('receipts.types.ptDayUse')}`,
+ 'داون جريد برايفت': tr('داون جريد برايفت', 'PT Downgrade'),
  'PT Day Use': `${t('receipts.types.ptDayUse')}`,
 
  // Nutrition
@@ -1472,11 +1473,14 @@ function ReceiptsPageContent() {
  )}
 
  {/* Downgrade Details - للداون جريد */}
- {receipt.type === 'داون جريد باكدج' && details.isPackageDowngrade && (
+ {((receipt.type === 'داون جريد باكدج' && details.isPackageDowngrade) || (receipt.type === 'داون جريد برايفت' && details.isPTDowngrade)) && (
  <div className="bg-rose-50 dark:bg-rose-900/20 rounded-lg p-4 mb-4 ring-1 ring-rose-300 dark:ring-rose-700/60 text-sm space-y-1 text-gray-700 dark:text-gray-200">
  <h4 className="font-bold text-rose-800 dark:text-rose-300 mb-2">{direction === 'rtl' ? 'تفاصيل الداون جريد' : 'Downgrade details'}</h4>
  <p>{direction === 'rtl' ? 'السعر' : 'Price'}: <span className="font-bold">{details.oldPackagePrice} {direction === 'rtl' ? '←' : '→'} {details.newPackagePrice} {t('members.egp')}</span></p>
  <p>{t('members.expiryDate')}: <span className="font-bold">{details.oldExpiryDate} {direction === 'rtl' ? '←' : '→'} {details.newExpiryDate}</span></p>
+ {details.isPTDowngrade && (
+ <p>{direction === 'rtl' ? 'الحصص' : 'Sessions'}: <span className="font-bold">{details.oldSessionsRemaining}/{details.oldSessionsPurchased} {direction === 'rtl' ? '←' : '→'} {details.newSessionsRemaining}/{details.newSessionsPurchased}</span></p>
+ )}
  <p>{direction === 'rtl' ? 'المرتجع' : 'Refund'}: <span className="font-bold">
  {details.refundAmount > 0
  ? `${details.refundAmount} ${t('members.egp')} (${details.refundMethod === 'instapay' ? (direction === 'rtl' ? 'إنستاباي' : 'InstaPay') : (direction === 'rtl' ? 'كاش' : 'Cash')})`

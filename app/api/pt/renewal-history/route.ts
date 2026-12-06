@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic'
 //  كل إيصالات الـ PT عندها ptNumber، فالسجل بيطلع بأثر رجعي للاشتراكات القديمة كمان.
 const PT_RECEIPT_TYPES = [
   'newPT', 'ptRenewal', 'ptDayUse', 'PT',
+  'داون جريد برايفت', //  ⬇️ داون جريد الـ PT (إيصال بصفر)
   // أنواع قديمة (backward compatibility)
   'برايفت جديد', 'تجديد برايفت', 'دفع باقي برايفت', 'new pt', 'اشتراك برايفت', 'PT Day Use',
 ]

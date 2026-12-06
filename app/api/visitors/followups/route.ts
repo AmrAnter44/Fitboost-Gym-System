@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
-import { requirePermission } from '../../../../lib/auth'
+import { requirePermission, verifyAuth } from '../../../../lib/auth'
+import { mayDeleteFollowUps, FOLLOWUP_DELETE_FORBIDDEN } from '../../../../lib/followUpDelete'
 import { getOwnSalesId } from '../../../../lib/salesRep'
 import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../../lib/ownSales'
 
@@ -367,7 +368,14 @@ export async function DELETE(request: Request) {
      * حذف متابعة
      * @permission canCreateFollowUp - صلاحية حذف المتابعات
      */
-    await requirePermission(request, 'canCreateFollowUp')
+    //  🗑️ الحذف بصلاحية «حذف متابعة» بس (الأونر والأدمن دايماً)
+    const user = await verifyAuth(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    if (!(await mayDeleteFollowUps(user))) {
+      return NextResponse.json({ error: FOLLOWUP_DELETE_FORBIDDEN }, { status: 403 })
+    }
 
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')

@@ -91,7 +91,13 @@ export default function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
   const [lastSearchTime, setLastSearchTime] = useState<Date | null>(null)
-  const [attendanceMessage, setAttendanceMessage] = useState<{type: 'success' | 'error', text: string, staff?: any} | null>(null)
+  const [attendanceMessage, setAttendanceMessage] = useState<{
+    type: 'success' | 'error', text: string, staff?: any
+    /** عنوان مختلف عن «تم التسجيل» / «خطأ» */
+    title?: string
+    /** ➕ كارت عميل المزيد بعد السكان */
+    more?: { clientName: string; coachName?: string; sessionsRemaining?: number; sessionsPurchased?: number; expiryDate?: string }
+  } | null>(null)
   const memberIdRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
@@ -325,6 +331,62 @@ export default function SearchPage() {
     }
   }
 
+  //  ➕ باركود المزيد: بيبدأ بـ «-» وبعده تليفون العميل → حصة مزيد (مرة واحدة في اليوم — نفس سكان المزيد)
+  const handleMoreScan = async (raw: string, silent: boolean = false) => {
+    const phone = raw.replace(/\D/g, '')
+    //  كل رسالة بتمسح نفسها بس — تايمر سكان قديم مايمسحش رسالة سكان أحدث
+    const showMsg = (msg: NonNullable<typeof attendanceMessage>, ms: number) => {
+      setAttendanceMessage(msg)
+      setTimeout(() => setAttendanceMessage(cur => (cur === msg ? null : cur)), ms)
+    }
+    const finish = () => {
+      setLoading(false)
+      setMemberId('')
+      setTimeout(() => { memberIdRef.current?.focus(); memberIdRef.current?.select() }, 300)
+    }
+    setSearched(false)
+    setResults([])
+    if (!phone) {
+      if (!silent) playAlarmSound()
+      showMsg({ type: 'error', title: tr('سكان المزيد', 'More scan'), text: tr('باركود المزيد مافيهوش رقم تليفون', 'The More barcode has no phone number') }, 5000)
+      finish()
+      return
+    }
+    setLoading(true)
+    setAttendanceMessage(null)
+    try {
+      const res = await fetch('/api/more/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      })
+      const d: any = await res.json().catch(() => ({}))
+      const more = d.found
+        ? { clientName: d.clientName, coachName: d.coachName, sessionsRemaining: d.sessionsRemaining, sessionsPurchased: d.sessionsPurchased, expiryDate: d.expiryDate }
+        : undefined
+      let ok = false
+      let title = tr('سكان المزيد', 'More scan')
+      let text: string
+      if (res.status === 403) text = tr('ليس لديك صلاحية تسجيل حضور المزيد', 'You do not have permission to register More attendance')
+      else if (!d.found) text = d.error || tr('مفيش اشتراك مزيد نشط بالرقم ده', 'No active More subscription for this number')
+      else if (d.status === 'attended') { ok = true; title = tr('اتسجّلت حصة مزيد', 'More session registered'); text = tr(`فاضل ${d.sessionsRemaining} حصة`, `${d.sessionsRemaining} sessions left`) }
+      else if (d.status === 'already') { ok = true; title = tr('اتسجّل النهارده قبل كده', 'Already registered today'); text = tr('مااتخصمش منه حصة تانية', 'No extra session was deducted') }
+      else if (d.status === 'no-sessions') text = tr('خلصت حصص المزيد', 'No More sessions left')
+      else if (d.status === 'expired') text = tr('اشتراك المزيد خلص', 'The More subscription has expired')
+      else if (d.status === 'not-started') text = tr('اشتراك المزيد لسه مابدأش', 'The More subscription has not started yet')
+      else if (d.status === 'payment-required') text = d.message || tr('لازم يدفع الباقي الأول', 'The remaining amount must be paid first')
+      else text = tr('اشتراك المزيد موقوف', 'The More subscription is stopped')
+      if (!silent) { if (ok) playSuccessSound(); else playAlarmSound() }
+      showMsg({ type: ok ? 'success' : 'error', title, text, more }, 8000)
+    } catch (error) {
+      console.error('More scan error:', error)
+      if (!silent) playAlarmSound()
+      showMsg({ type: 'error', title: tr('سكان المزيد', 'More scan'), text: tr('حدث خطأ في تسجيل حضور المزيد', 'Error registering More attendance') }, 5000)
+    } finally {
+      finish()
+    }
+  }
+
   const handleSearchById = async (silent: boolean = false) => {
     if (!memberId.trim()) {
       if (!silent) playAlarmSound()
@@ -336,6 +398,12 @@ export default function SearchPage() {
     // حفظ آخر قيمة بحث
     if (!silent) {
       setLastSearchValue({ type: 'id', value: inputValue })
+    }
+
+    //  ➕ باركود عميل المزيد بيبدأ بـ «-»
+    if (inputValue.startsWith('-')) {
+      await handleMoreScan(inputValue.slice(1), silent)
+      return
     }
 
     // فحص إذا كان الرقم 9 خانات أو أكثر - موظف
@@ -492,6 +560,12 @@ export default function SearchPage() {
 
   const handleSearchByName = async (silent: boolean = false) => {
     const query = searchName.trim()
+    if (query.startsWith('-')) {
+      setSearchMode('id')
+      setSearchName('')
+      await handleMoreScan(query.slice(1), silent)
+      return
+    }
     if (!query) {
       if (!silent) playAlarmSound()
       setAttendanceMessage({
@@ -680,7 +754,7 @@ export default function SearchPage() {
                     <h3 className={`text-base sm:text-lg md:text-xl font-bold mb-1 ${
                       attendanceMessage.type === 'success' ? 'text-green-800 dark:text-green-300' : 'text-red-800 dark:text-red-300'
                     }`}>
-                      {attendanceMessage.type === 'success' ? t('search.registeredSuccessfully') : t('search.registrationError')}
+                      {attendanceMessage.title || (attendanceMessage.type === 'success' ? t('search.registeredSuccessfully') : t('search.registrationError'))}
                     </h3>
                     <p className={`text-sm sm:text-base md:text-lg font-bold ${
                       attendanceMessage.type === 'success' ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'
@@ -697,6 +771,28 @@ export default function SearchPage() {
                           <div>
                             <p className="text-xs text-gray-600 dark:text-gray-400">{t('nav.position')}</p>
                             <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100">{getPositionLabel(attendanceMessage.staff.position)}</p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {attendanceMessage.more && (
+                      <div data-more-scan-card className="mt-2 sm:mt-3 bg-white/90 dark:bg-gray-800/60 rounded-lg p-2 sm:p-3 ring-1 ring-gray-200 dark:ring-gray-700">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div>
+                            <p className="text-xs text-gray-600 dark:text-gray-400">{tr('عميل المزيد', 'More client')}</p>
+                            <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100">{attendanceMessage.more.clientName}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-600 dark:text-gray-400">{tr('الكوتش', 'Coach')}</p>
+                            <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100">{attendanceMessage.more.coachName || '—'}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-600 dark:text-gray-400">{tr('الحصص الباقية', 'Sessions left')}</p>
+                            <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100 tabular-nums"><span dir="ltr">{attendanceMessage.more.sessionsRemaining ?? '—'} / {attendanceMessage.more.sessionsPurchased ?? '—'}</span></p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-600 dark:text-gray-400">{tr('ينتهي', 'Expires')}</p>
+                            <p className="text-sm sm:text-base font-bold text-gray-900 dark:text-gray-100 tabular-nums"><span dir="ltr">{attendanceMessage.more.expiryDate ? (() => { const x = new Date(attendanceMessage.more!.expiryDate!); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` })() : '—'}</span></p>
                           </div>
                         </div>
                       </div>
@@ -749,11 +845,12 @@ export default function SearchPage() {
               <div className="flex gap-2 sm:gap-3" style={{width: '80%'}}>
                 <input
                   ref={memberIdRef}
+                  dir="ltr" // ← «-» باركود المزيد يبان في أول الرقم
                   type="text"
                   value={memberId}
                   onChange={(e) => setMemberId(e.target.value)}
                   onKeyPress={handleIdKeyPress}
-                  className="flex-1 px-2 py-2 sm:px-3 sm:py-2 md:px-4 md:py-3 lg:px-5 lg:py-4 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-base sm:text-lg md:text-xl lg:text-2xl font-bold text-center focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+                  className="flex-1 px-2 py-2 sm:px-3 sm:py-2 md:px-4 md:py-3 lg:px-5 lg:py-4 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-base sm:text-lg md:text-xl lg:text-2xl font-bold !text-center focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
                   placeholder={t('search.idPlaceholder')}
                   autoFocus
                 />

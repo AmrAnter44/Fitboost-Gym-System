@@ -91,6 +91,14 @@ function createPrismaClient() {
       }
     }
 
+    //  ➕ اشتراك مزيد اتعمل/اتجدد/اتخصمت منه حصة/اتدفع باقيه/اتمسح → صاحبه على البوابة يتحدّث
+    if (params.model === 'More' && ['create', 'update', 'upsert', 'delete'].includes(params.action) && result?.moreNumber) {
+      const ref = { moreNumber: result.moreNumber, phone: result.phone ?? null, memberId: result.memberId ?? null }
+      import('./gates/sync')
+        .then(({ syncMoreInBackground }) => { setTimeout(() => syncMoreInBackground(ref), 1500) })
+        .catch((err: any) => console.error('[gates] more sync enqueue failed:', err?.message || err))
+    }
+
     //  🧑‍💼 هيستوري السيلز: أي تغيير ممكن يغيّر صاحب عضو أو ليد → مقارنة بعد ثانيتين (lib/salesHistory.ts)
     try {
       if (touchesSalesOwner(params)) scheduleSalesReconcile(client)

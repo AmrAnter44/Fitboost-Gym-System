@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { verifyAuth, requirePermission } from '@/lib/auth'
 import { getOwnSalesId } from '@/lib/salesRep'
 import { REP_CHANGE_ERROR } from '@/lib/ownSales'
+import { mayDeleteFollowUps, FOLLOWUP_DELETE_FORBIDDEN } from '@/lib/followUpDelete'
 
 export const dynamic = 'force-dynamic'
 
@@ -184,6 +185,10 @@ export async function POST(request: Request) {
       case 'delete':
         // Permanent delete (use with caution)
         // حذف الأنشطة والمتابعات في transaction واحد
+        //  🗑️ الحذف بصلاحية «حذف متابعة» بس (الأونر والأدمن دايماً)
+        if (!(await mayDeleteFollowUps(user))) {
+          return NextResponse.json({ error: FOLLOWUP_DELETE_FORBIDDEN }, { status: 403 })
+        }
         result = await prisma.$transaction(async (tx) => {
           await tx.followUpActivity.deleteMany({
             where: { followUpId: { in: followUpIds } }

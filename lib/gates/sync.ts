@@ -30,6 +30,7 @@ import {
   type GateConnection,
 } from '../hikvision/client'
 import { loadMemberFaceJpeg } from './memberFace'
+import { loadMoreLinks, moreValidity, loadMoreClientImage, phoneKey, type MoreRow, type MoreClient, type MoreLinks } from './more'
 
 //  📷 فشل رفع الصورة بيتسجّل في GateMemberSync.lastError بالبادئة دي.
 //  ده بيخلّي المُصالِح يعيد رفع الصورة بس كل ١٥ دقيقة (من غير ما يعيد
@@ -73,7 +74,7 @@ async function queueRemoval(gateId: string, employeeNo: string, error: string): 
 const MAX_AUTO_REMOVALS = 20
 
 /** يشيل من البوابة اللي اتمسحوا من السيستم أو رقمهم اتشال، والأرقام القديمة المستنية. */
-async function removeLeftovers(gate: GateRow): Promise<{ deleted: number; error?: string }> {
+async function removeLeftovers(gate: GateRow, moreKeys: string[] = []): Promise<{ deleted: number; error?: string }> {
   //  السجلات الأول وبعدها الأشخاص: عضو اتضاف في النص مايتحسبش «اتمسح»
   const rows = await prisma.gateMemberSync.findMany({
     where: { gateId: gate.id },
@@ -87,6 +88,8 @@ async function removeLeftovers(gate: GateRow): Promise<{ deleted: number; error?
   const known = new Set([
     ...members.map(m => m.id),
     ...staff.filter(s => staffEmployeeNo(s.staffCode)).map(s => s.id),
+    //  ➕ عملاء المزيد اللي مش أعضاء
+    ...moreKeys,
   ])
 
   const waiting = rows.filter(r => r.memberId.startsWith(REMOVED_PREFIX))
@@ -191,22 +194,46 @@ export interface SyncOptions {
  * `dryRun` بيحسب القرار من غير ما يلمس الجهاز ولا الداتابيز — للاختبار على
  * داتا حقيقية قبل ما نوصّل أي جهاز.
  */
+/**
+ * ➕ صلاحية العضو بعد إضافة اشتراكات المزيد بتاعته: يدخل لو العضوية **أو** المزيد صالح.
+ * المحظور مابيدخلش بالمزيد. لو الاتنين صالحين بناخد الأبعد انتهاءً.
+ */
+export function memberWithMore(
+  member: MemberForSync,
+  moreRows: MoreRow[],
+  now: Date
+): { want: { enabled: boolean; endTime: Date | null }; begin: Date | null } {
+  const base = deviceValidity(member, now)
+  if (moreRows.length === 0 || member.isBanned) return { want: base, begin: member.startDate }
+  const mv = moreValidity(moreRows, now)
+  if (!mv.enabled) return { want: base, begin: member.startDate }
+  if (!base.enabled) return { want: { enabled: true, endTime: mv.endTime }, begin: mv.begin }
+  const endTime = base.endTime === null || (mv.endTime && mv.endTime < base.endTime) ? base.endTime : mv.endTime
+  const begin = member.startDate && mv.begin && mv.begin < member.startDate ? mv.begin : member.startDate
+  return { want: { enabled: true, endTime }, begin }
+}
+
 export async function syncMemberToGate(
   gate: GateRow,
   member: MemberForSync,
-  opts: SyncOptions = {}
+  opts: SyncOptions = {},
+  /** اشتراكات المزيد بتاعة العضو — لو مش متبعتة بنجيبها */
+  moreRows?: MoreRow[]
 ): Promise<SyncOutcome> {
   const now = opts.now ?? new Date()
 
   //  رقم العضوية هو هوية المستخدم على الجهاز — من غيره مفيش ربط ممكن
   if (!member.memberNumber) return { action: 'skipped', reason: 'مفيش رقم عضوية' }
 
+  const rows = moreRows ?? (await loadMoreLinks()).byMember.get(member.id) ?? []
+  const { want, begin } = memberWithMore(member, rows, now)
+
   return syncSubjectToGate(gate, {
     id: member.id,
     employeeNo: member.memberNumber,
     name: member.name,
-    begin: member.startDate,
-    want: deviceValidity(member, now),
+    begin,
+    want,
     loadImage: async () =>
       (await prisma.member.findUnique({ where: { id: member.id }, select: { profileImage: true } }))?.profileImage ?? null,
   }, opts)
@@ -491,6 +518,67 @@ export function syncStaffInBackground(
   })
 }
 
+// ─────────────────────────────────────────────────────────────
+//  ➕ عملاء المزيد اللي مش أعضاء (lib/gates/more.ts)
+// ─────────────────────────────────────────────────────────────
+
+export async function syncMoreClientToGate(
+  gate: GateRow,
+  client: MoreClient,
+  opts: SyncOptions = {}
+): Promise<SyncOutcome> {
+  const v = moreValidity(client.rows, opts.now ?? new Date())
+  return syncSubjectToGate(gate, {
+    id: client.key,
+    employeeNo: client.employeeNo,
+    name: client.name,
+    begin: v.begin,
+    want: { enabled: v.enabled, endTime: v.endTime },
+    loadImage: () => loadMoreClientImage(client.rows),
+  }, opts)
+}
+
+/**
+ * بعد أي تغيير في اشتراك مزيد: يحدّث صاحبه على كل البوابات — العضو لو مربوط،
+ * أو عميل المزيد. لو العميل مالوش اشتراكات خلاص (اتمسحت) بيتشال من الجهاز.
+ */
+export async function syncMoreSubscription(
+  ref: { moreNumber: number; phone?: string | null; memberId?: string | null },
+  opts: Pick<SyncOptions, 'forceFace' | 'faceImage'> = {}
+): Promise<void> {
+  if (!(await anyGatesEnabled())) return
+  const links = await loadMoreLinks()
+  const gates = await prisma.gate.findMany({ where: { isEnabled: true } })
+  if (gates.length === 0) return
+
+  //  عضو مربوط بالاشتراك ده (أو كان مربوط قبل التعديل)
+  const memberIds = new Set<string>()
+  for (const [memberId, rows] of links.byMember) {
+    if (rows.some(r => r.moreNumber === ref.moreNumber)) memberIds.add(memberId)
+  }
+  if (ref.memberId) memberIds.add(ref.memberId)
+  for (const id of memberIds) await syncMember(id, {})
+
+  const client = links.clients.find(c => c.rows.some(r => r.moreNumber === ref.moreNumber))
+  if (client) {
+    for (const gate of gates) await syncMoreClientToGate(gate as GateRow, client, opts)
+    return
+  }
+  //  الاشتراك اتمسح أو بقى تبع عضو: مفتاحه القديم يتشال لو مابقاش ليه اشتراكات
+  const k = phoneKey(ref.phone)
+  const oldKey = 'more:' + (k || '#' + ref.moreNumber)
+  if (!links.clients.some(c => c.key === oldKey)) await removeMemberFromGates(oldKey)
+}
+
+export function syncMoreInBackground(
+  ref: { moreNumber: number; phone?: string | null; memberId?: string | null },
+  opts: Pick<SyncOptions, 'forceFace' | 'faceImage'> = {}
+): void {
+  syncMoreSubscription(ref, opts).catch(err => {
+    console.error('[gates] فشلت مزامنة المزيد', ref.moreNumber, err?.message ?? err)
+  })
+}
+
 /** حذف الموظف من البوابات (لما الموظف يتمسح من السيستم). */
 export const removeStaffFromGates = (staffId: string) => removeMemberFromGates(staffId)
 
@@ -528,9 +616,10 @@ export async function syncMember(
     prisma.member.findUnique({ where: { id: memberId }, select: MEMBER_FIELDS }),
   ])
   if (!member || gates.length === 0) return []
+  const moreRows = (await loadMoreLinks()).byMember.get(member.id) ?? []
   const out: MemberSyncResult[] = []
   for (const gate of gates) {
-    const r = await syncMemberToGate(gate as GateRow, member as MemberForSync, opts)
+    const r = await syncMemberToGate(gate as GateRow, member as MemberForSync, opts, moreRows)
     out.push({ ...r, gateId: gate.id, gateName: gate.name })
   }
   return out
@@ -641,11 +730,14 @@ async function reconcileAllInner(
     select: MEMBER_FIELDS,
   })) as MemberForSync[]
   const staffList = (await prisma.staff.findMany({ select: STAFF_FIELDS })) as StaffForSync[]
+  //  ➕ اشتراكات المزيد: بتاعة الأعضاء بتتضاف لصلاحيتهم، والباقيين عملاء لوحدهم
+  const links: MoreLinks = await loadMoreLinks()
+  const moreOf = (id: string) => links.byMember.get(id) ?? []
 
   //  المستحقين الأول
   const ordered = [...members].sort((a, b) => {
-    const ea = deviceValidity(a, now).enabled ? 0 : 1
-    const eb = deviceValidity(b, now).enabled ? 0 : 1
+    const ea = memberWithMore(a, moreOf(a.id), now).want.enabled ? 0 : 1
+    const eb = memberWithMore(b, moreOf(b.id), now).want.enabled ? 0 : 1
     if (ea !== eb) return ea - eb
     return (b.expiryDate?.getTime() ?? 0) - (a.expiryDate?.getTime() ?? 0)
   })
@@ -654,7 +746,8 @@ async function reconcileAllInner(
   type Task = { no: string; run: (g: GateRow) => Promise<SyncOutcome> }
   const tasks: Task[] = [
     ...staffList.map(st => ({ no: staffEmployeeNo(st.staffCode) ?? st.staffCode, run: (g: GateRow) => syncStaffToGate(g, st, opts) })),
-    ...ordered.map(m => ({ no: m.memberNumber ?? '', run: (g: GateRow) => syncMemberToGate(g, m, opts) })),
+    ...ordered.map(m => ({ no: m.memberNumber ?? '', run: (g: GateRow) => syncMemberToGate(g, m, opts, moreOf(m.id)) })),
+    ...links.clients.map(c => ({ no: c.employeeNo, run: (g: GateRow) => syncMoreClientToGate(g, c, opts) })),
   ]
 
   const reports: ReconcileReport[] = []
@@ -671,7 +764,7 @@ async function reconcileAllInner(
 
     //  🧹 اللي اتمسحوا أو رقمهم اتغيّر والبوابة مفصولة — قبل إضافة أي حد برقمهم
     if (!opts.dryRun) {
-      const left = await removeLeftovers(gate as GateRow)
+      const left = await removeLeftovers(gate as GateRow, links.clients.map(c => c.key))
       r.deleted += left.deleted
       if (left.error) r.errors.push(left.error)
     }

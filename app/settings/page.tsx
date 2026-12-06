@@ -384,6 +384,7 @@ export default function SettingsPage() {
     remainingEnabled: false,
     ptFreezeEnabled: false,
     ptUpgradeEnabled: false,
+    ptDowngradeEnabled: false,
     payrollLateGraceMinutes: 5,
     payrollWorkingDaysPerMonth: 30,
     payrollMonthEndDay: 28,
@@ -1270,7 +1271,8 @@ export default function SettingsPage() {
     { id: 'lostFound', name: locale === 'ar' ? 'المتعلقات المفقودة' : 'Lost & Found', desc: locale === 'ar' ? 'تسجيل الحاجات المفقودة اللي بتتلاقى في الجيم' : 'Track items found in the gym' },
     { id: 'mixedGym', name: locale === 'ar' ? 'جيم مكس (رجالة وسيدات)' : 'Mixed Gym', desc: locale === 'ar' ? 'يفعّل اختيار الجنس عند تسجيل العضو + تقرير إيرادات الرجالة والسيدات' : 'Gender field on sign-up + male/female revenue report' },
     { id: 'ptFreeze', name: locale === 'ar' ? 'فريز اشتراك PT' : 'PT Freeze', desc: locale === 'ar' ? 'السماح بتجميد اشتراك الـ PT لعدد أيام محدد ومدّ تاريخ الانتهاء.' : 'Freeze a PT subscription for a set number of days and extend expiry.' },
-    { id: 'ptUpgrade', name: locale === 'ar' ? 'ترقية باقة PT' : 'PT Upgrade', desc: locale === 'ar' ? 'السماح بترقية باقة الـ PT لباقة أعلى مع حساب فرق السعر وإصدار إيصال.' : 'Upgrade a PT package with price difference and a receipt.' }
+    { id: 'ptUpgrade', name: locale === 'ar' ? 'ترقية باقة PT' : 'PT Upgrade', desc: locale === 'ar' ? 'السماح بترقية باقة الـ PT لباقة أعلى مع حساب فرق السعر وإصدار إيصال.' : 'Upgrade a PT package with price difference and a receipt.' },
+    { id: 'ptDowngrade', name: locale === 'ar' ? 'داون جريد باقة PT' : 'PT Downgrade', desc: locale === 'ar' ? 'السماح بنزول باقة الـ PT لباقة أرخص، مع مرتجع اختياري بيتسجّل مصروف، وإصدار إيصال بصفر.' : 'Move a PT package to a cheaper one with an optional refund (recorded as an expense) and a zero receipt.' }
   ]
 
   if (!user) {

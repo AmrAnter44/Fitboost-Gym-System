@@ -115,6 +115,9 @@ function MembersPageContent() {
   //  قيد إخفاء الأرقام: نتشيّك على القيمة الخام (مش hasPermission اللي بيتخطّى للأونر/الأدمن)
   //  عشان الأدمن/الأونر يشوفوا الأرقام عادي، والموظف اللي عليه القيد بس هو اللي تتخفي عنه.
   const hideMemberNumbers = permissions?.hideMemberNumbers === true
+  //  💰 السيلز (من غير «إدارة السيلز») يشوف في «بواقي» الأعضاء اللي معاه هو بس — زي المتابعات
+  const mySalesRemainingId: string | null = user?.isSales && !hasPermission('canManageSales') ? (user.staffId || '__no_staff__') : null
+  const isMyRemaining = (m: any) => mySalesRemainingId === null || m.salesStaffId === mySalesRemainingId
   const { customCreatedAt } = useAdminDate()
   const { t, tr, locale, direction } = useLanguage()
   //  📱 واتساب جماعي للأعضاء اللي عليهم بواقي (قسم «بواقي»)
@@ -915,7 +918,7 @@ function MembersPageContent() {
       const daysRemaining = calculateRemainingDays(m.expiryDate)
       return isMemberActiveNow(m) && daysRemaining !== null && daysRemaining > 0 && daysRemaining <= 7
     }).length,
-    hasRemaining: membersData.filter(m => m.remainingAmount > 0).length,
+    hasRemaining: membersData.filter(m => m.remainingAmount > 0 && isMyRemaining(m)).length,
     other: membersData.filter(m => m.memberNumber === null).length,
     noCoach: membersData.filter(m => !((m as any).coachId)).length, //  أعضاء بدون كوتش
     //  📦 عدد الأعضاء في كل باقة (بالحالة المختارة) — المفتاح id الباقة، و'__none__' للي من غير باقة
@@ -931,7 +934,7 @@ function MembersPageContent() {
       return counts
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [membersData, filterStatus, packageOffers])
+  }), [membersData, filterStatus, packageOffers, mySalesRemainingId])
 
   // جلب المحظورين
   const fetchBannedMembers = async () => {
@@ -2238,6 +2241,7 @@ function MembersPageContent() {
         //  🚻 فلتر رجالة / سيدات بيشتغل هنا كمان (نفس شرط القايمة العادية)
         const withRemaining = membersData.filter(m => {
           if (!(m.remainingAmount > 0)) return false
+          if (!isMyRemaining(m)) return false
           if (filterGender === 'all') return true
           const g = (m as any).gender
           if (filterGender === 'unknown') return g !== 'male' && g !== 'female'

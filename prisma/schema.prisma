@@ -1153,6 +1153,7 @@ model More {
   expiryDate        DateTime
   remainingAmount   Float       @default(0)
   unpaidSessionsLockAt Int?  // 🔒 حد الحصص لحد دفع الباقي: لو عليه باقي والحصص الباقية وصلت للرقم ده (أو أقل) → تسجيل الحصص يتقفل
+  profileImage      String?    // 🚪 صورة العميل لوش البوابة (العميل اللي مش عضو) — بتتقرا بـ raw SQL (lib/gates/more.ts)
   notes             String?
   isActive          Boolean     @default(true)
   createdAt         DateTime    @default(now())
@@ -1257,6 +1258,7 @@ model SystemSettings {
   // مميزات اشتراك PT
   ptFreezeEnabled             Boolean  @default(false)  // تفعيل تجميد اشتراك الـ PT
   ptUpgradeEnabled            Boolean  @default(false)  // تفعيل ترقية باقة الـ PT
+  ptDowngradeEnabled          Boolean  @default(false)  // ⬇️ تفعيل داون جريد باقة الـ PT (لباقة أرخص + مرتجع اختياري)
 
   moreUpgradeEnabled          Boolean  @default(false)  // مش مستخدم: ترقية المزيد شغالة دايمًا (العمود سايبينه عشان الداتابيز القديمة)
 

@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { verifyAuth } from '@/lib/auth'
 import { denyReasonText, type DenyReason } from '@/lib/gates/eligibility'
 import { staffEmployeeNo } from '@/lib/gates/sync'
+import { moreClientsByNo } from '@/lib/gates/more'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,6 +80,9 @@ export async function GET(request: Request) {
       }
     }
 
+    //  ➕ عملاء المزيد اللي مش أعضاء: الاسم من رقمهم على الجهاز
+    const moreByNo = await moreClientsByNo(rows.filter(r => !r.memberId).map(r => r.employeeNo)).catch(() => new Map())
+
     const gates = await prisma.gate.findMany({ select: { id: true, name: true } })
     const gateName = new Map(gates.map(g => [g.id, g.name]))
 
@@ -114,6 +118,9 @@ export async function GET(request: Request) {
           gateName: r.gateId ? gateName.get(r.gateId) ?? null : null,
           member: m ? { id: m.id, name: m.name, memberNumber: m.memberNumber, phone: m.phone } : null,
           staffName: r.reason === 'staff' && r.employeeNo ? staffByNo.get(r.employeeNo) ?? null : null,
+          moreClient: !m && r.employeeNo && moreByNo.has(r.employeeNo)
+            ? { name: moreByNo.get(r.employeeNo)!.name, phone: moreByNo.get(r.employeeNo)!.phone }
+            : null,
         }
       }),
     })

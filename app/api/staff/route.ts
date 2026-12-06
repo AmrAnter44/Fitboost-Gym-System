@@ -233,6 +233,10 @@ export async function POST(request: Request) {
         shiftStartTime: shiftStartTime || null,
         shiftEndTime: shiftEndTime || null,
         coachTarget: coachTarget !== undefined && coachTarget !== null && coachTarget !== '' ? parseFloat(coachTarget) : 0,
+        //  🎯 تارجت السيلز — للإدارة ومسؤول السيلز بس (غيرهم بيتجاهل)
+        ...(canSeeAllSalesCommissions(user) && body.salesTarget !== undefined && body.salesTarget !== null && body.salesTarget !== ''
+          ? { salesTarget: Math.max(0, parseFloat(body.salesTarget) || 0) }
+          : {}),
       },
     })
 
