@@ -1022,9 +1022,15 @@ function FollowUpsPageContent() {
 
   //  تحسين أداء كبير: إنشاء Set من أرقام الأعضاء النشطين مرة واحدة
   // بدلاً من البحث في array في كل مرة - يحسن O(n) إلى O(1)
+  //  عضو نشط = isActive + تاريخ الانتهاء لسه مجاش (زي صفحة الأعضاء)
+  //  من غير شرط التاريخ: المتجمد اللي تاريخه خلص (isActive فاضل true) كان بيختفي من «أعضاء منتهيين»
   const activeMemberPhones = useMemo(() => {
     const phoneSet = new Set<string>()
+    const today = new Date(); today.setHours(0, 0, 0, 0)
     members.forEach(member => {
+      const expiry = member.expiryDate ? new Date(member.expiryDate) : null
+      if (expiry) expiry.setHours(0, 0, 0, 0)
+      if (!expiry || expiry < today) return
       const normalized = normalizePhone(member.phone)
       if (normalized) {
         phoneSet.add(normalized)

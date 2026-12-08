@@ -76,11 +76,11 @@ export async function GET(request: Request) {
     if (dbUser?.permissions) {
       try {
         const rows: any = await prisma.$queryRawUnsafe(
-          `SELECT canEditMemberBasic, hideFollowUpNumbers, hideMemberNumbers, canManageOffers, canManageWebsiteData FROM Permission WHERE userId = ? LIMIT 1`,
+          `SELECT canEditMemberBasic, hideFollowUpNumbers, hideMemberNumbers, canManageOffers, canManageWebsiteData, canChooseSalesOnAdd FROM Permission WHERE userId = ? LIMIT 1`,
           user.userId
         )
         if (Array.isArray(rows) && rows.length) {
-          permissions = { ...permissions, canEditMemberBasic: !!rows[0].canEditMemberBasic, hideFollowUpNumbers: !!rows[0].hideFollowUpNumbers, hideMemberNumbers: !!rows[0].hideMemberNumbers, canManageOffers: !!rows[0].canManageOffers, canManageWebsiteData: !!rows[0].canManageWebsiteData }
+          permissions = { ...permissions, canEditMemberBasic: !!rows[0].canEditMemberBasic, hideFollowUpNumbers: !!rows[0].hideFollowUpNumbers, hideMemberNumbers: !!rows[0].hideMemberNumbers, canManageOffers: !!rows[0].canManageOffers, canManageWebsiteData: !!rows[0].canManageWebsiteData, canChooseSalesOnAdd: !!rows[0].canChooseSalesOnAdd }
         }
       } catch { /* الأعمدة ممكن تكون لسه مش موجودة — عادي */ }
     }

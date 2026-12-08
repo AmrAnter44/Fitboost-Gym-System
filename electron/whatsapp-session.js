@@ -10,6 +10,22 @@ const { toWhatsAppNumber } = require('./phoneFormat');
 
 const { API_BASE } = require('./service-ports');
 
+//  📞 Baileys 7: الواتساب بقى يبعت أحياناً «معرّف» (xxx@lid) بدل رقم التليفون (xxx@s.whatsapp.net).
+//  بنرجّع رقم التليفون بس — ولو مفيش غير المعرّف بنرجّع null (عشان مانسجّلش المعرّف كأنه رقم).
+function jidToPhone(jid) {
+  if (!jid || typeof jid !== 'string') return null;
+  if (!jid.endsWith('@s.whatsapp.net')) return null;
+  return jid.split('@')[0].split(':')[0] || null;
+}
+
+//  ❗ رسالة الخطأ اللي بتوصل للواجهة — رد الواتساب (bad-request…) بيتسجل كامل في اللوج للتشخيص
+function sendErrorText(err) {
+  const msg = String(err?.message || err || 'Unknown error');
+  const node = err?.data ? (() => { try { return JSON.stringify(err.data).slice(0, 500); } catch { return ''; } })() : '';
+  console.error('[WhatsApp] send failed:', msg, node);
+  return msg;
+}
+
 function internalHeaders() {
   const tok = process.env.INTERNAL_API_TOKEN;
   const headers = { 'Content-Type': 'application/json' };
@@ -186,7 +202,7 @@ class WhatsAppSession {
             const data = await res.json();
             if (data.content) {
               const { proto } = this.loadDeps();
-              return proto?.Message?.fromObject?.({ conversation: data.content }) || { conversation: data.content };
+              return proto?.Message?.create?.({ conversation: data.content }) || { conversation: data.content };
             }
           } catch {}
           return undefined;
@@ -303,7 +319,8 @@ class WhatsAppSession {
         const batch = [];
         for (const chat of chats) {
           if (!chat.id || chat.id.endsWith('@g.us') || chat.id.endsWith('@broadcast')) continue;
-          const phone = chat.id.replace('@s.whatsapp.net', '');
+          const phone = jidToPhone(chat.id) || jidToPhone(chat.pnJid) || jidToPhone(chat.phoneNumber);
+          if (!phone) continue;
           const ts = chat.conversationTimestamp
             ? new Date((typeof chat.conversationTimestamp === 'number' ? chat.conversationTimestamp : Number(chat.conversationTimestamp)) * 1000).toISOString()
             : null;
@@ -363,7 +380,8 @@ class WhatsAppSession {
           const batch = [];
           for (const c of histContacts) {
             if (!c.id || c.id.endsWith('@g.us')) continue;
-            const phone = c.id.replace('@s.whatsapp.net', '');
+            const phone = jidToPhone(c.id) || jidToPhone(c.phoneNumber);
+            if (!phone) continue;
             const name = c.name || c.notify || null;
             if (name) batch.push({ phone, name });
           }
@@ -379,7 +397,8 @@ class WhatsAppSession {
         const batch = [];
         for (const c of contacts) {
           if (!c.id || c.id.endsWith('@g.us')) continue;
-          const phone = c.id.replace('@s.whatsapp.net', '');
+          const phone = jidToPhone(c.id) || jidToPhone(c.phoneNumber);
+          if (!phone) continue;
           const name = c.name || c.notify || null;
           if (name) batch.push({ phone, name });
         }
@@ -420,7 +439,7 @@ class WhatsAppSession {
       } catch {}
     }
     console.warn(`[WhatsApp:${this.sessionIndex}] couldn't fetch the current WhatsApp version — using a built-in one`);
-    return fallback || this.BAILEYS_VERSION_FALLBACK;
+    return fallback || deps.DEFAULT_CONNECTION_CONFIG?.version || this.BAILEYS_VERSION_FALLBACK;
   }
 
   _closeSocket() {
@@ -485,7 +504,7 @@ class WhatsAppSession {
       const result = await this.sock.sendMessage(jid, { text: message });
       return { success: true, messageId: result?.key?.id };
     } catch (err) {
-      return { success: false, error: err.message };
+      return { success: false, error: sendErrorText(err) };
     }
   }
 
@@ -508,7 +527,7 @@ class WhatsAppSession {
         });
         return { success: true, messageId: result?.key?.id };
       } catch (err) {
-        lastError = err.message;
+        lastError = sendErrorText(err);
         if (attempt < MAX_ATTEMPTS) {
           await new Promise(r => setTimeout(r, 1500 * attempt));
         }
@@ -530,7 +549,7 @@ class WhatsAppSession {
       });
       return { success: true, messageId: result?.key?.id };
     } catch (err) {
-      return { success: false, error: err.message };
+      return { success: false, error: sendErrorText(err) };
     }
   }
 
@@ -593,6 +612,19 @@ class WhatsAppSession {
     this._api('update-session', { sessionIndex: this.sessionIndex, status: 'disconnected' });
   }
 
+  //  📞 رقم التليفون من الـ jid — ولو جاي بمعرّف (lid) بنسأل جدول الربط بتاع المكتبة
+  async _phoneFromJid(jid, altJid) {
+    const direct = jidToPhone(jid) || jidToPhone(altJid);
+    if (direct) return direct;
+    if (jid && jid.endsWith('@lid')) {
+      try {
+        const pn = await this.sock?.signalRepository?.lidMapping?.getPNForLID?.(jid);
+        return jidToPhone(pn);
+      } catch {}
+    }
+    return null;
+  }
+
   // Unwrap Baileys message wrappers (ephemeral, viewOnce, edited, etc.)
   _unwrapMessage(raw) {
     if (!raw) return null;
@@ -611,7 +643,8 @@ class WhatsAppSession {
     if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid.endsWith('@broadcast')) return null;
     if (msg.message?.protocolMessage || msg.message?.reactionMessage || msg.message?.senderKeyDistributionMessage) return null;
 
-    const phone = remoteJid.replace('@s.whatsapp.net', '');
+    const phone = jidToPhone(remoteJid) || jidToPhone(msg.key.remoteJidAlt);
+    if (!phone) return null;
     const direction = msg.key.fromMe ? 'outgoing' : 'incoming';
     const m = this._unwrapMessage(msg.message);
     if (!m) return null;
@@ -662,7 +695,8 @@ class WhatsAppSession {
     if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid.endsWith('@broadcast')) return;
     if (msg.message?.protocolMessage || msg.message?.reactionMessage || msg.message?.senderKeyDistributionMessage) return;
 
-    const phone = remoteJid.replace('@s.whatsapp.net', '');
+    const phone = await this._phoneFromJid(remoteJid, msg.key.remoteJidAlt);
+    if (!phone) return;
     const direction = msg.key.fromMe ? 'outgoing' : 'incoming';
     const m = this._unwrapMessage(msg.message);
     if (!m) return;

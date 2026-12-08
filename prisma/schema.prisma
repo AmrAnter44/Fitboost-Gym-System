@@ -688,6 +688,7 @@ model Permission {
   canEditFollowUp         Boolean @default(false)
   canDeleteFollowUp       Boolean @default(false)
   canManageSales          Boolean @default(false)  // 💼 مسؤول السيلز
+  canChooseSalesOnAdd     Boolean @default(false)  //  🧑‍💼 السيلز يختار أي سيلز وهو بيضيف عضو جديد
   canViewDayUse           Boolean @default(false)
   canCreateDayUse         Boolean @default(false)
   canEditDayUse           Boolean @default(false)

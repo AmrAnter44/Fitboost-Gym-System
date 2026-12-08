@@ -1387,8 +1387,9 @@ function ForecastTab({ direction, locale }: any) {
 function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: any) {
   const ar = locale === 'ar'
   const gender = React.useContext(GenderReportContext)
-  const [durFilter, setDurFilter] = useState<'all' | 'month' | 'q' | 'half' | 'year' | 'other'>('all')
-  const [subTypeFilter, setSubTypeFilter] = useState<'all' | 'new' | 'renew'>('all')
+  //  فلتر واحد للمدة والباقة: 'all' | مدة (month/q/half/year/other) | 'pkg:<مدة>:<اسم الباقة أو __none__>'
+  const [durFilter, setDurFilter] = useState<string>('all')
+  const [subTypeFilter, setSubTypeFilter] = useState<'all' | 'new' | 'renew' | 'upgrade'>('all')
   const [showExpiredList, setShowExpiredList] = useState(false) //  📋 تفاصيل المنتهيين
   const { data: receipts = [], isLoading } = useQuery({
     queryKey: ['subs-report-receipts', dateFrom, dateTo],
@@ -1426,30 +1427,46 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
     return 'other'
   }
 
+  const isUpgradeType = (tp: string) => tp === 'ترقية باكدج'
+  type SubKind = 'new' | 'renew' | 'upgrade'
   const data = useMemo(() => {
+    //  ❌ الملغي مش بيتحسب هنا خالص — حتى لو فلوسه رجعت (الاشتراك فعلياً اتلغى)
+    //  ⬆️ الترقيات بتتحسب (بفلوسها) وبتبان لوحدها — تحت مدة/باقة الباقة الجديدة
     const subs = (receipts || [])
-      .filter((r: any) => countsAsRevenue(r) && isFloorReceipt(r.type) && (isNewType(r.type) || isRenewalType(r.type)) && gender.receiptOk(r))
-    const mk = () => ({ total: 0, nw: 0, renew: 0, amount: 0, nwAmount: 0, renewAmount: 0 })
+      .filter((r: any) => !r.isCancelled && (isNewType(r.type) || isRenewalType(r.type) || isUpgradeType(r.type)) && gender.receiptOk(r))
+    const mk = () => ({ total: 0, nw: 0, renew: 0, up: 0, amount: 0, upAmount: 0, pkgs: new Map<string, { name: string | null; count: number; amount: number }>() })
     const buckets: Record<string, ReturnType<typeof mk>> = { month: mk(), q: mk(), half: mk(), year: mk(), other: mk() }
-    const sums = { nw: 0, renew: 0, nwAmount: 0, renewAmount: 0 }
-    const list: { memberId?: string | null; phone?: string | null; name: string; number: string; date: string; days: number | null; bucket: string; renew: boolean; amount: number }[] = []
+    const sums = { nw: 0, renew: 0, up: 0, nwAmount: 0, renewAmount: 0, upAmount: 0 }
+    const list: { memberId?: string | null; phone?: string | null; name: string; number: string; date: string; days: number | null; bucket: string; kind: SubKind; amount: number; pkg: string | null }[] = []
     for (const r of subs) {
-      const b = bucketOf(daysOf(r))
-      buckets[b].total++
-      const renew = isRenewalType(r.type)
-      const amt = r.amount || 0
-      buckets[b].amount += amt
-      if (renew) { buckets[b].renew++; buckets[b].renewAmount += amt; sums.renew++; sums.renewAmount += amt }
-      else { buckets[b].nw++; buckets[b].nwAmount += amt; sums.nw++; sums.nwAmount += amt }
       const d = parseDetails(r)
+      const days = daysOf(r)
+      const b = bucketOf(days)
+      const kind: SubKind = isUpgradeType(r.type) ? 'upgrade' : isRenewalType(r.type) ? 'renew' : 'new'
+      const amt = r.amount || 0
+      const pkg = (typeof d.packageName === 'string' && d.packageName.trim()) ? d.packageName.trim() : null
+      const bk = buckets[b]
+      bk.total++
+      bk.amount += amt
+      if (kind === 'upgrade') { bk.up++; bk.upAmount += amt; sums.up++; sums.upAmount += amt }
+      else if (kind === 'renew') { bk.renew++; sums.renew++; sums.renewAmount += amt }
+      else { bk.nw++; sums.nw++; sums.nwAmount += amt }
+      //  📦 الباقة جوّه المدة بتاعتها — أي باقة جديدة بتظهر لوحدها في كارت مدتها
+      const pk = pkg || '__none__'
+      const pe = bk.pkgs.get(pk) || { name: pkg, count: 0, amount: 0 }
+      pe.count++
+      pe.amount += amt
+      bk.pkgs.set(pk, pe)
       list.push({
         memberId: r.memberId, phone: d.phone,
         name: d.memberName || d.name || '-', number: d.memberNumber || '-',
-        date: r.createdAt, days: daysOf(r), bucket: b, renew, amount: r.amount || 0,
+        date: r.createdAt, days, bucket: b, kind, amount: amt, pkg,
       })
     }
     list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    return { buckets, list, total: subs.length, sums }
+    const pkgsOf = (b: string) => Array.from(buckets[b].pkgs.values())
+      .sort((x, y) => (x.name === null ? 1 : 0) - (y.name === null ? 1 : 0) || y.count - x.count)
+    return { buckets, list, total: subs.length, sums, pkgsOf }
   }, [receipts, gender])
 
   //  ⌛ منتهي في الفترة: اللي تاريخ انتهاء اشتراكهم وقع في الفترة —
@@ -1473,11 +1490,15 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
     }
   }, [members, receipts, dateFrom, dateTo, gender])
 
-  //  الفلاتر: المدة + النوع (جديد/تجديد)
+  //  الفلاتر: المدة/الباقة (فلتر واحد) + النوع (جديد/تجديد/ترقية)
   const filtered = useMemo(() => data.list.filter(item => {
-    if (durFilter !== 'all' && item.bucket !== durFilter) return false
-    if (subTypeFilter === 'new' && item.renew) return false
-    if (subTypeFilter === 'renew' && !item.renew) return false
+    if (durFilter !== 'all') {
+      if (durFilter.startsWith('pkg:')) {
+        const [, b, ...rest] = durFilter.split(':')
+        if (item.bucket !== b || (item.pkg || '__none__') !== rest.join(':')) return false
+      } else if (item.bucket !== durFilter) return false
+    }
+    if (subTypeFilter !== 'all' && item.kind !== subTypeFilter) return false
     return true
   }), [data, durFilter, subTypeFilter])
 
@@ -1494,6 +1515,8 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
     { key: 'q', label: ar ? '3 شهور' : '3 Months', color: 'text-emerald-600 dark:text-emerald-400' },
     { key: 'half', label: ar ? '6 شهور' : '6 Months', color: 'text-purple-600 dark:text-purple-400' },
     { key: 'year', label: ar ? 'سنة' : 'Year', color: 'text-amber-600 dark:text-amber-400' },
+    //  أي مدة تانية (شهرين، أسبوعين، باقة بعدد دخلات…) — كانت بتتحسب في الإجمالي من غير كارت
+    ...(data.buckets.other.total > 0 ? [{ key: 'other', label: ar ? 'مدد تانية' : 'Other durations', color: 'text-gray-700 dark:text-gray-200' }] : []),
   ]
 
   return (
@@ -1501,32 +1524,36 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
       {/*  نوت توضيحي: ده اللي اتحقق فعلاً (اشتراكات مدفوعة في الفترة) */}
       <div className="flex items-start gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-200 dark:ring-emerald-800 p-3 text-sm text-emerald-800 dark:text-emerald-300">
         <svg {...stroke} className="w-5 h-5 shrink-0 mt-0.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>
-        <span>{ar ? 'ده اللي اتحقق فعلاً — الاشتراكات المدفوعة (جديد + تجديد) في الفترة المحددة.' : 'What actually happened — paid subscriptions (new + renewals) in the selected range.'}</span>
+        <span>{ar ? 'ده اللي اتحقق فعلاً — الاشتراكات المدفوعة (جديد + تجديد + ترقيات) في الفترة المحددة.' : 'What actually happened — paid subscriptions (new + renewals) in the selected range.'}</span>
       </div>
 
       {/* كروت المدد */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className={`grid grid-cols-2 ${cards.length > 4 ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3`} data-subs-cards>
         {cards.map(c => {
           const bk = (data.buckets as any)[c.key]
           return (
-            <div key={c.key} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 text-center">
+            <div key={c.key} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 text-center" data-subs-card={c.key}>
               <p className="text-sm font-bold text-gray-500 dark:text-gray-400 mb-1">{c.label}</p>
               <p className={`text-3xl font-black ${c.color}`}>{bk.total}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                {ar ? `جديد ${bk.nw} · تجديد ${bk.renew}` : `New ${bk.nw} · Renew ${bk.renew}`}
+                {ar ? `جديد ${bk.nw} · تجديد ${bk.renew}${bk.up ? ` · ترقية ${bk.up}` : ''}` : `New ${bk.nw} · Renew ${bk.renew}${bk.up ? ` · Upgrade ${bk.up}` : ''}`}
               </p>
               <p className="text-sm text-gray-600 dark:text-gray-300 mt-2 pt-2 border-t border-gray-100 dark:border-gray-700 tabular-nums">{ar ? 'دفعوا: ' : 'Paid: '}<b className="text-gray-900 dark:text-gray-100">{money(bk.amount)}</b></p>
+              {bk.up > 0 && (
+                <p className="text-xs font-bold text-violet-600 dark:text-violet-400 mt-0.5 tabular-nums">{ar ? 'منها ترقيات: ' : 'of which upgrades: '}{money(bk.upAmount)}</p>
+              )}
             </div>
           )
         })}
       </div>
 
       {/* 💰 الإجمالي: جديد / تجديد / الكل */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" data-subs-totals>
         {[
           { label: ar ? 'عضو جديد (New)' : 'New members', count: data.sums.nw, amount: data.sums.nwAmount, color: 'text-emerald-600 dark:text-emerald-400' },
           { label: ar ? 'تجديد' : 'Renewals', count: data.sums.renew, amount: data.sums.renewAmount, color: 'text-amber-600 dark:text-amber-400' },
-          { label: ar ? 'الإجمالي' : 'Total', count: data.sums.nw + data.sums.renew, amount: data.sums.nwAmount + data.sums.renewAmount, color: 'text-primary-600 dark:text-primary-400' },
+          { label: ar ? 'ترقيات (فلوس ترقية)' : 'Upgrades', count: data.sums.up, amount: data.sums.upAmount, color: 'text-violet-600 dark:text-violet-400' },
+          { label: ar ? 'الإجمالي' : 'Total', count: data.sums.nw + data.sums.renew + data.sums.up, amount: data.sums.nwAmount + data.sums.renewAmount + data.sums.upAmount, color: 'text-primary-600 dark:text-primary-400' },
         ].map(c => (
           <div key={c.label} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 flex items-center justify-between gap-3">
             <div>
@@ -1537,6 +1564,11 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
           </div>
         ))}
       </div>
+
+      <p className="text-xs text-gray-500 dark:text-gray-400 -mt-3" data-subs-total-note>
+        {ar ? 'الإجمالي = الاشتراك الجديد + التجديد + الترقيات (اللي اتدفع فعلاً). الاشتراك اللي اتلغى مش محسوب. من غير دفع الباقي والداون جريد والـ PT — عشان كده ممكن يختلف عن الإيرادات والتقفيل.'
+            : 'Total = new + renewals + upgrades (amount actually paid). Cancelled subscriptions are excluded. Remaining-balance payments, downgrades and PT are not included, so it can differ from Revenue and Closing.'}
+      </p>
 
       {/* ⌛ منتهي في الفترة (Expired) — سطور بسيطة: مين خلص اشتراكه في الفترة ومجدّدش */}
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-red-200 dark:ring-red-900/50 p-4 sm:p-5">
@@ -1609,25 +1641,24 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
         )}
       </div>
 
-      {(data.buckets as any).other.total > 0 && (
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          {ar ? `+ ${(data.buckets as any).other.total} اشتراك بمدة تانية (غير قياسية)` : `+ ${(data.buckets as any).other.total} other-duration subs`}
-        </p>
-      )}
-
       {/* الفلاتر + القائمة */}
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 sm:p-5">
         <div className="flex flex-wrap items-end gap-3 mb-4">
           <div>
-            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">{ar ? 'المدة' : 'Duration'}</label>
-            <select value={durFilter} onChange={(e) => setDurFilter(e.target.value as any)}
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">{ar ? 'المدة / الباقة' : 'Duration / package'}</label>
+            <select value={durFilter} onChange={(e) => setDurFilter(e.target.value)} data-subs-dur-filter
               className="h-10 px-3 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 text-sm">
-              <option value="all">{ar ? 'كل المدد' : 'All durations'}</option>
-              <option value="month">{ar ? 'شهر' : '1 Month'}</option>
-              <option value="q">{ar ? '3 شهور' : '3 Months'}</option>
-              <option value="half">{ar ? '6 شهور' : '6 Months'}</option>
-              <option value="year">{ar ? 'سنة' : 'Year'}</option>
-              <option value="other">{ar ? 'أخرى' : 'Other'}</option>
+              <option value="all">{ar ? 'كل المدد والباقات' : 'All durations & packages'}</option>
+              {cards.map(c => (
+                <optgroup key={c.key} label={c.label}>
+                  <option value={c.key}>{ar ? `كل ${c.label}` : `All ${c.label}`} ({(data.buckets as any)[c.key].total})</option>
+                  {data.pkgsOf(c.key).map(p => (
+                    <option key={p.name || '__none__'} value={`pkg:${c.key}:${p.name || '__none__'}`}>
+                      {p.name || (ar ? 'من غير باقة' : 'No package')} ({p.count})
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </select>
           </div>
           <div>
@@ -1637,6 +1668,7 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
               <option value="all">{ar ? 'الكل' : 'All'}</option>
               <option value="new">{ar ? 'عضو جديد' : 'New'}</option>
               <option value="renew">{ar ? 'تجديد' : 'Renewal'}</option>
+              <option value="upgrade">{ar ? 'ترقية' : 'Upgrade'}</option>
             </select>
           </div>
           <span className="text-sm font-bold text-gray-500 dark:text-gray-400 ms-auto tabular-nums">
@@ -1654,7 +1686,9 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
                   <th className="text-start py-2 font-bold">{ar ? 'العضو' : 'Member'}</th>
                   <th className="text-center py-2 font-bold">{ar ? 'الرقم' : '#'}</th>
                   <th className="text-center py-2 font-bold">{ar ? 'المدة' : 'Duration'}</th>
+                  <th className="text-center py-2 font-bold">{ar ? 'الباقة' : 'Package'}</th>
                   <th className="text-center py-2 font-bold">{ar ? 'النوع' : 'Type'}</th>
+                  <th className="text-center py-2 font-bold">{ar ? 'المبلغ' : 'Amount'}</th>
                   <th className="text-center py-2 font-bold">{ar ? 'التاريخ' : 'Date'}</th>
                 </tr>
               </thead>
@@ -1664,11 +1698,13 @@ function SubscriptionsTab({ dateFrom, dateTo, formatDate, direction, locale }: a
                     <td className="py-2 font-bold text-gray-800 dark:text-gray-100"><MemberNameLink name={it.name} memberId={it.memberId} memberNumber={it.number} phone={it.phone} /></td>
                     <td className="py-2 text-center text-gray-700 dark:text-gray-300 font-mono">{it.number}</td>
                     <td className="py-2 text-center text-gray-700 dark:text-gray-300">{labelOf(it.days)}</td>
+                    <td className="py-2 text-center text-gray-700 dark:text-gray-300">{it.pkg || '—'}</td>
                     <td className="py-2 text-center">
-                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${it.renew ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
-                        {it.renew ? (ar ? 'تجديد' : 'Renewal') : (ar ? 'جديد' : 'New')}
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${it.kind === 'upgrade' ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300' : it.kind === 'renew' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'}`}>
+                        {it.kind === 'upgrade' ? (ar ? 'ترقية' : 'Upgrade') : it.kind === 'renew' ? (ar ? 'تجديد' : 'Renewal') : (ar ? 'جديد' : 'New')}
                       </span>
                     </td>
+                    <td className="py-2 text-center tabular-nums text-gray-800 dark:text-gray-100">{money(it.amount)}</td>
                     <td className="py-2 text-center text-gray-600 dark:text-gray-400">{formatDate(it.date)}</td>
                   </tr>
                 ))}

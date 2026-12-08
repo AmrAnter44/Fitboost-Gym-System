@@ -27,6 +27,15 @@ export default function CameraModal({ isOpen, onClose, onCapture, autoCapture = 
   //  📷 الكاميرا الأمامية أو الخلفية — والزرار بيظهر بس لو الجهاز فيه أكتر من كاميرا
   const [facing, setFacing] = useState<'user' | 'environment'>('user')
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false)
+  //  🔒 سيلفي السكان (autoCapture): مفيش قفل للكاميرا قبل ما الصورة تتاخد — إلا لو الكاميرا مش شغالة/علقت
+  const [cameraStuck, setCameraStuck] = useState(false)
+  useEffect(() => {
+    setCameraStuck(false)
+    if (!isOpen || !autoCapture || isCameraReady) return
+    const t = setTimeout(() => setCameraStuck(true), 15000)
+    return () => clearTimeout(t)
+  }, [isOpen, autoCapture, isCameraReady])
+  const canClose = !autoCapture || !!error || cameraStuck
   const streamRef = useRef<MediaStream | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -99,14 +108,14 @@ export default function CameraModal({ isOpen, onClose, onCapture, autoCapture = 
     if (!isOpen) return
     document.body.style.overflow = 'hidden'
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && canClose) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => {
       document.body.style.overflow = 'unset'
       window.removeEventListener('keydown', onKey)
     }
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, canClose])
 
   const handleCapture = () => {
     if (!videoRef.current || !canvasRef.current) return
@@ -202,7 +211,7 @@ export default function CameraModal({ isOpen, onClose, onCapture, autoCapture = 
       >
         <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
           <h2 id="camera-modal-title" className="text-xl font-bold text-gray-900 dark:text-gray-100">{title || t('members.form.capturePhoto')}</h2>
-          <button
+          {canClose && <button
             type="button"
             onClick={onClose}
             aria-label={t('members.form.capturePhoto')}
@@ -211,7 +220,7 @@ export default function CameraModal({ isOpen, onClose, onCapture, autoCapture = 
             <svg className="w-6 h-6" {...stroke}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
-          </button>
+          </button>}
         </div>
 
         <div className="flex-1 bg-gray-900 flex items-center justify-center p-4 overflow-hidden">

@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     //  — نقراها بـ raw SQL ونـ merge عشان الـ UI يعرضها صح بعد الحفظ (مش ترجع false).
     try {
       const rows: any[] = await prisma.$queryRawUnsafe(
-        `SELECT userId, canEditMemberBasic, hideFollowUpNumbers, hideMemberNumbers, canManageOffers, canManageWebsiteData FROM Permission`
+        `SELECT userId, canEditMemberBasic, hideFollowUpNumbers, hideMemberNumbers, canManageOffers, canManageWebsiteData, canChooseSalesOnAdd FROM Permission`
       )
       const map = new Map(rows.map(r => [r.userId, r]))
       for (const u of usersWithoutPassword as any[]) {
@@ -44,6 +44,7 @@ export async function GET(request: Request) {
             u.permissions.hideMemberNumbers = !!r.hideMemberNumbers
             u.permissions.canManageOffers = !!r.canManageOffers
             u.permissions.canManageWebsiteData = !!r.canManageWebsiteData
+            u.permissions.canChooseSalesOnAdd = !!r.canChooseSalesOnAdd
           }
         }
       }
@@ -81,7 +82,7 @@ const VALID_PERMISSION_FIELDS = [
   'canViewExpenses', 'canCreateExpense', 'canEditExpense', 'canDeleteExpense',
   'canViewVisitors', 'canCreateVisitor', 'canEditVisitor', 'canDeleteVisitor',
   'hideMemberNumbers',
-  'canViewFollowUps', 'hideFollowUpNumbers', 'canCreateFollowUp', 'canEditFollowUp', 'canDeleteFollowUp', 'canManageSales',
+  'canViewFollowUps', 'hideFollowUpNumbers', 'canCreateFollowUp', 'canEditFollowUp', 'canDeleteFollowUp', 'canManageSales', 'canChooseSalesOnAdd',
   'canViewDayUse', 'canCreateDayUse', 'canEditDayUse', 'canDeleteDayUse',
   'canViewReports', 'canViewFinancials', 'canViewAttendance', 'canAccessClosing', 'canCloseDayOnly', 'canAccessPTCommission', 'canViewAllPT', 'canAccessSettings', 'canAccessAdmin', 'canManageOffers', 'canManageWebsiteData',
   'canViewSpaBookings', 'canCreateSpaBooking', 'canEditSpaBooking', 'canCancelSpaBooking', 'canViewSpaReports',
@@ -235,7 +236,7 @@ export async function POST(request: Request) {
     //  🛡️ نشيل الحقول الجديدة (canEditMemberBasic) من الـ create ونطبّقها بـ raw SQL بعده،
     //  عشان لو الـ Prisma client لسه outdated الإنشاء ما يفشلش
     const rawFallback: Record<string, boolean> = {}
-    for (const f of ['canEditMemberBasic', 'hideFollowUpNumbers', 'hideMemberNumbers', 'canManageOffers', 'canManageWebsiteData']) {
+    for (const f of ['canEditMemberBasic', 'hideFollowUpNumbers', 'hideMemberNumbers', 'canManageOffers', 'canManageWebsiteData', 'canChooseSalesOnAdd']) {
       if (f in permData) {
         rawFallback[f] = permData[f]
         delete permData[f]

@@ -83,6 +83,8 @@ export interface Permissions {
   canEditFollowUp: boolean
   canDeleteFollowUp: boolean
   canManageSales: boolean  // 💼 مسؤول السيلز — يقدر يدير كل حاجة في إدارة السيلز (توزيع/نقل/تارجت/إعدادات)
+  //  🧑‍💼 السيلز يختار أي سيلز وهو بيضيف عضو جديد (من غيرها بيتسجل باسمه هو) — OFF افتراضيًا
+  canChooseSalesOnAdd?: boolean
 
   // صلاحيات يوم الاستخدام
   canViewDayUse: boolean
@@ -707,6 +709,7 @@ export const PERMISSION_LABELS: Record<keyof Permissions, string> = {
   canEditFollowUp: 'تعديل متابعة',
   canDeleteFollowUp: 'حذف متابعة',
   canManageSales: 'مسؤول السيلز (إدارة كاملة)',
+  canChooseSalesOnAdd: 'اختيار السيلز في إضافة عضو جديد',
   canViewDayUse: 'عرض الاستخدامات الأخرى',
   canCreateDayUse: 'إضافة استخدامات أخرى',
   canEditDayUse: 'تعديل استخدامات أخرى',
@@ -856,6 +859,7 @@ export const PERMISSION_GROUPS = {
       'canEditFollowUp',
       'canDeleteFollowUp',
       'canManageSales',
+      'canChooseSalesOnAdd',
     ] as Array<keyof Permissions>,
   },
   dayuse: {
@@ -1040,6 +1044,7 @@ export const PERMISSION_ICONS: Record<keyof Permissions, string> = {
   canEditFollowUp: '✏️',
   canDeleteFollowUp: '🗑️',
   canManageSales: '💼',
+  canChooseSalesOnAdd: '🧑‍💼',
   canViewDayUse: '👁️',
   canCreateDayUse: '➕',
   canEditDayUse: '✏️',

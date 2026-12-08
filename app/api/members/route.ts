@@ -1,7 +1,7 @@
 // app/api/members/route.ts - مع فحص الصلاحيات
 import { NextResponse } from 'next/server'
 import { prisma } from '../../../lib/prisma'
-import { getOwnSalesId } from '../../../lib/salesRep'
+import { getOwnSalesId, canChooseSalesOnAdd } from '../../../lib/salesRep'
 import { repMayChangeSales, REP_CHANGE_ERROR } from '../../../lib/ownSales'
 import { requirePermission, requireAnyPermission, verifyAuth } from '../../../lib/auth'
 import {
@@ -517,10 +517,11 @@ export async function POST(request: Request) {
       }
     }
 
-    //  🧑‍💼 حساب سيلز عادي: العضو بيتسجل باسمه مهما اتبعت — إلا لو عليه متابعة مع زميل.
+    //  🧑‍💼 حساب سيلز عادي: العضو بيتسجل باسمه مهما اتبعت — إلا لو عليه متابعة مع زميل،
+    //  أو معاه صلاحية «اختيار السيلز في إضافة عضو» (ساعتها بنحترم اللي اختاره؛ ولو مااختارش حد → باسمه).
     if (!followUpOwnsSale) {
       const ownId = await getOwnSalesId(user)
-      if (ownId) effectiveSalesStaffId = ownId
+      if (ownId && !(submittedSalesStaffId && await canChooseSalesOnAdd(user))) effectiveSalesStaffId = ownId
     }
 
     // إنشاء العضو

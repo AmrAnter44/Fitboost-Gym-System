@@ -352,6 +352,11 @@ function migrateDatabase(dbPath) {
       db.prepare('ALTER TABLE Permission ADD COLUMN canManageOffers INTEGER NOT NULL DEFAULT 0').run();
     }
 
+    // ✅ صلاحية اختيار السيلز في إضافة عضو (canChooseSalesOnAdd) — جديدة، off افتراضيًا
+    if (!columnExists(db, 'Permission', 'canChooseSalesOnAdd')) {
+      db.prepare('ALTER TABLE Permission ADD COLUMN canChooseSalesOnAdd INTEGER NOT NULL DEFAULT 0').run();
+    }
+
     // ✅ صلاحية تعديل بيانات/أسعار الويبسايت (canManageWebsiteData) — جديدة، off افتراضيًا
     if (!columnExists(db, 'Permission', 'canManageWebsiteData')) {
       db.prepare('ALTER TABLE Permission ADD COLUMN canManageWebsiteData INTEGER NOT NULL DEFAULT 0').run();

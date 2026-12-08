@@ -316,10 +316,19 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
   }, [formData.phone])
 
   //  🧑‍💼 السيلز: ديفولت العضو باسمه — إلا لو الرقم عليه متابعة مع زميل (بتفضل مع صاحبها)
+  //  لو معاه صلاحية «اختيار السيلز في إضافة عضو جديد»: اسمه بيتحط كبداية مرة واحدة بس، وبعدها اختياره بيتساب
+  const canChooseSales = hasPermission('canChooseSalesOnAdd')
+  const salesDefaultedRef = useRef(false)
   useEffect(() => {
     if (!isSalesRep || matchedFollowUp?.salesStaffId) return
+    if (canChooseSales) {
+      if (salesDefaultedRef.current) return
+      salesDefaultedRef.current = true
+      setFormData(prev => (prev.salesStaffId ? prev : { ...prev, salesStaffId: user?.staffId || null }))
+      return
+    }
     setFormData(prev => (prev.salesStaffId === user?.staffId ? prev : { ...prev, salesStaffId: user?.staffId || null }))
-  }, [isSalesRep, user?.staffId, matchedFollowUp?.salesStaffId, formData.salesStaffId])
+  }, [isSalesRep, canChooseSales, user?.staffId, matchedFollowUp?.salesStaffId, formData.salesStaffId])
 
   // Validate referral member number
   useEffect(() => {
@@ -1179,7 +1188,7 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
         onChange={(salesStaffId) => setFormData({ ...formData, salesStaffId })}
         autoSelectLeastLoaded
         locked={
-          isSalesRep && !matchedFollowUp?.salesStaffId
+          isSalesRep && !matchedFollowUp?.salesStaffId && !hasPermission('canChooseSalesOnAdd')
             ? { reason: `${direction === 'rtl' ? 'العضو هيتسجل باسمك' : 'This member will be under your name'}: ${user?.name || ''}`, valueName: user?.name || '' }
             : matchedFollowUp && !(user?.role === 'OWNER' || user?.role === 'ADMIN')
             ? { reason: `${direction === 'rtl' ? 'الموظف اللي كان بيتابع المتابعة' : 'The sales rep already following up'}: ${matchedFollowUp.salesStaffName}` }

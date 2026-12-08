@@ -29,7 +29,7 @@ export async function GET(request: Request) {
           const sp = new URL(request.url).searchParams
           const from = sp.get('startDate'), to = sp.get('endDate')
           const createdAt: any = {}
-          if (from) createdAt.gte = new Date(from)
+          if (from) createdAt.gte = new Date(from.length === 10 ? `${from}T00:00:00` : from)
           if (to) createdAt.lte = new Date(to.length === 10 ? `${to}T23:59:59.999` : to)
           const ptReceipts = await prisma.receipt.findMany({
             where: {
@@ -178,7 +178,8 @@ export async function GET(request: Request) {
     // 🗓️ فلتر بالتاريخ — للتقفيل والعمولات: بدل تحميل كل الإيصالات وفلترتها عند الكلاينت
     if (startDateParam || endDateParam) {
       const createdAt: Record<string, Date> = {}
-      if (startDateParam) createdAt.gte = new Date(startDateParam)
+      //  تاريخ من غير وقت → من أول اليوم بتوقيت الجهاز (new Date('YYYY-MM-DD') = 12 بالليل UTC = 2 الفجر عندنا، فأول ساعتين كانوا بيقعوا)
+      if (startDateParam) createdAt.gte = new Date(startDateParam.length === 10 ? `${startDateParam}T00:00:00` : startDateParam)
       if (endDateParam) {
         // تاريخ من غير وقت → لغاية آخر اليوم
         const endRaw = endDateParam.length === 10 ? `${endDateParam}T23:59:59.999` : endDateParam
