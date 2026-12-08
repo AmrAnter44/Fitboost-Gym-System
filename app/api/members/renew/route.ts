@@ -87,6 +87,14 @@ export async function POST(request: Request) {
       }
     }
 
+    //  💼 اسم السيلز اللي يظهر في الإيصال — لو السيلز اتغيّر في التجديد ده ناخد الجديد
+    let receiptSalesName: string | null = member.salesStaff?.name || null
+    if (salesStaffId !== undefined) {
+      receiptSalesName = salesStaffId
+        ? (await prisma.staff.findUnique({ where: { id: salesStaffId }, select: { name: true } }))?.name || null
+        : null
+    }
+
     // التحقق من الحظر
     {
       const phone = member.phone?.trim() || null
@@ -292,7 +300,7 @@ export async function POST(request: Request) {
                 scheduledRenewal: true,   //  🔁 تجديد مجدول (لسه ما اتفعّلش)
                 benefitsMode: resetBenefits ? 'reset' : 'accumulate',
                 staffName: safeStaffName,
-                salesPersonName: member.salesStaff?.name || null,
+                salesPersonName: receiptSalesName,
               }),
               memberId: member.id,
             },
@@ -443,7 +451,7 @@ export async function POST(request: Request) {
               isRenewal: true,
               benefitsMode: resetBenefits ? 'reset' : 'accumulate', //  وضع المزايا
               staffName: safeStaffName,
-              salesPersonName: member.salesStaff?.name || null,
+              salesPersonName: receiptSalesName,
             }),
             memberId: member.id,
           },

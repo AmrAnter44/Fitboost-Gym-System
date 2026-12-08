@@ -575,10 +575,16 @@ export default function MemberForm({ onSuccess, onCancel, customCreatedAt, prefi
             staffName: formData.staffName
           }
 
+          //  بيانات الإيصال المحفوظة على السيرفر هي الأساس (فيها السيلز والفريز والخصم وكل المميزات)
+          //  عشان الطباعة من الـ popup تطلع زي الطباعة من صفحة الإيصالات بالظبط
+          const savedDetails = data.receipt.itemDetails && typeof data.receipt.itemDetails === 'object'
+            ? data.receipt.itemDetails
+            : {}
+
           setReceiptPopup({
             receiptNumber: data.receipt.receiptNumber,
             amount: cleanedData.subscriptionPrice - (formData.remainingAmount || 0),
-            details: receiptDetails,
+            details: { ...receiptDetails, ...savedDetails },
             date: new Date(data.receipt.createdAt),
             paymentMethod: paymentMethodStr,
           })
