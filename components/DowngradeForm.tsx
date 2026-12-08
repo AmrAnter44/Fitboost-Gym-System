@@ -41,7 +41,7 @@ interface DowngradeFormProps {
   onClose: () => void
 }
 
-type RefundChoice = 'none' | 'cash' | 'instapay'
+type RefundChoice = 'none' | 'cash' | 'instapay' | 'wallet'
 
 export default function DowngradeForm({ member, onSuccess, onClose }: DowngradeFormProps) {
   const { t, tr, direction, locale } = useLanguage()
@@ -232,6 +232,7 @@ export default function DowngradeForm({ member, onSuccess, onClose }: DowngradeF
                       ['none', tr('من غير مرتجع', 'No refund')],
                       ['cash', tr('مرتجع كاش', 'Cash refund')],
                       ['instapay', tr('مرتجع إنستاباي', 'InstaPay refund')],
+                      ['wallet', tr('مرتجع محفظة', 'Wallet refund')],
                     ] as const).map(([key, label]) => (
                       <button
                         key={key}

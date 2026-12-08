@@ -681,8 +681,30 @@ export default function ClosingPage() {
     }
   }
 
-  const handlePrint = () => {
-    window.print()
+  const handlePrint = async () => {
+    // المقارنة بين الشهور: رسومات — بتتطبع زي الشاشة
+    if (viewMode === 'comparison') { window.print(); return }
+    const periodLabel = viewMode === 'monthly'
+      ? new Date(selectedMonth + '-01').toLocaleDateString('ar-EG', { year: 'numeric', month: 'long' })
+      : viewMode === 'yearly' ? `سنة ${selectedYear}` : selectedDay
+    try {
+      const { printClosingReport } = await import('../../lib/closingPrint')
+      await printClosingReport({
+        viewMode,
+        periodLabel,
+        days: dailyData,
+        hideNetProfit,
+        nutritionEnabled,
+        physiotherapyEnabled,
+        moreEnabled,
+        pointsValueInEGP,
+        getTypeLabel,
+        printedBy: (user as any)?.name || undefined,
+      })
+    } catch (e) {
+      console.error('closing print failed', e)
+      window.print()
+    }
   }
 
   const handleExportExcel = async () => {

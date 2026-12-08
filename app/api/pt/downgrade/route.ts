@@ -16,7 +16,7 @@ import { logError } from '../../../../lib/errorLogger'
 
 export const dynamic = 'force-dynamic'
 
-const REFUND_METHODS = ['cash', 'instapay']
+const REFUND_METHODS = ['cash', 'instapay', 'wallet']
 
 /** خطأ متوقّع برسالة للمستخدم — بيوقف الـ transaction كلها */
 class DowngradeError extends Error {
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'مبلغ المرتجع مش صحيح' }, { status: 400 })
   }
   if (refundAmount > 0 && !REFUND_METHODS.includes(refundMethod)) {
-    return NextResponse.json({ error: 'اختار المرتجع كاش ولا إنستاباي' }, { status: 400 })
+    return NextResponse.json({ error: 'اختار المرتجع كاش ولا إنستاباي ولا محفظة' }, { status: 400 })
   }
 
   try {

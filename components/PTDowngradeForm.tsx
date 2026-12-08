@@ -41,7 +41,7 @@ interface Props {
   onClose: () => void
 }
 
-type RefundChoice = 'none' | 'cash' | 'instapay'
+type RefundChoice = 'none' | 'cash' | 'instapay' | 'wallet'
 
 export default function PTDowngradeForm({ session, onSuccess, onClose }: Props) {
   const { tr, direction, locale } = useLanguage()
@@ -263,6 +263,7 @@ export default function PTDowngradeForm({ session, onSuccess, onClose }: Props) 
                       ['none', tr('من غير مرتجع', 'No refund')],
                       ['cash', tr('مرتجع كاش', 'Cash refund')],
                       ['instapay', tr('مرتجع إنستاباي', 'InstaPay refund')],
+                      ['wallet', tr('مرتجع محفظة', 'Wallet refund')],
                     ] as const).map(([key, label]) => (
                       <button
                         key={key}

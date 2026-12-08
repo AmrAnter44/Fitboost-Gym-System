@@ -118,7 +118,7 @@ function ReceiptsPageContent() {
 
  //  مودال إلغاء الإيصال — بيسأل طريقة استرجاع الفلوس (كاش/إنستاباي) + السبب
  const [cancelModal, setCancelModal] = useState<{ receiptId: string; receiptNumber: number; amount: number } | null>(null)
- const [cancelForm, setCancelForm] = useState<{ refundMethod: 'cash' | 'instapay'; reason: string; amount: number }>({ refundMethod: 'cash', reason: '', amount: 0 })
+ const [cancelForm, setCancelForm] = useState<{ refundMethod: 'cash' | 'instapay' | 'wallet'; reason: string; amount: number }>({ refundMethod: 'cash', reason: '', amount: 0 })
  const [cancelling, setCancelling] = useState(false)
 
  const [searchTerm, setSearchTerm] = useState('')
@@ -1483,7 +1483,7 @@ function ReceiptsPageContent() {
  )}
  <p>{direction === 'rtl' ? 'المرتجع' : 'Refund'}: <span className="font-bold">
  {details.refundAmount > 0
- ? `${details.refundAmount} ${t('members.egp')} (${details.refundMethod === 'instapay' ? (direction === 'rtl' ? 'إنستاباي' : 'InstaPay') : (direction === 'rtl' ? 'كاش' : 'Cash')})`
+ ? `${details.refundAmount} ${t('members.egp')} (${details.refundMethod === 'instapay' ? (direction === 'rtl' ? 'إنستاباي' : 'InstaPay') : details.refundMethod === 'wallet' ? (direction === 'rtl' ? 'محفظة' : 'Wallet') : (direction === 'rtl' ? 'كاش' : 'Cash')})`
  : (direction === 'rtl' ? 'مفيش' : 'None')}
  </span></p>
  {(details.oldRemaining > 0 || details.newRemaining > 0) && (
@@ -2124,10 +2124,11 @@ function ReceiptsPageContent() {
  <label className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">
  {tr('الفلوس المسترجعة طلعت إزاي؟', 'How was the refund paid?')} <span className="text-red-600">*</span>
  </label>
- <div className="grid grid-cols-2 gap-2">
+ <div className="grid grid-cols-3 gap-2">
  {([
  { key: 'cash', label: tr('كاش', 'Cash') },
  { key: 'instapay', label: tr('إنستاباي', 'InstaPay') },
+ { key: 'wallet', label: tr('محفظة', 'Wallet') },
  ] as const).map(opt => (
  <button
  key={opt.key}

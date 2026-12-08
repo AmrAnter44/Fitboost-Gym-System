@@ -23,6 +23,8 @@ interface NewMemberPayload {
   profileImage?: string | null
   idCardFront?: string | null
   idCardBack?: string | null
+  nationalId?: string | null
+  birthDate?: string | null
   notes?: string | null
   gender?: string | null
 }
@@ -121,6 +123,10 @@ export async function POST(request: Request) {
       if (newMember.gender != null && newMember.gender !== '' && !['male', 'female', 'unknown'].includes(newMember.gender)) {
         return NextResponse.json({ error: 'الجنس غير صالح' }, { status: 400 })
       }
+      //  🪪 بيانات هوية المالك الجديد (اختيارية)
+      if (newMember.birthDate && isNaN(new Date(newMember.birthDate).getTime())) {
+        return NextResponse.json({ error: 'تاريخ الميلاد غير صالح' }, { status: 400 })
+      }
       const phoneRegex = /^(010|011|012|015)[0-9]{8}$/
       if (!phoneRegex.test(newMember.phone.trim())) {
         return NextResponse.json({ error: 'رقم الهاتف غير صحيح' }, { status: 400 })
@@ -214,8 +220,8 @@ export async function POST(request: Request) {
           })
         } else {
           // mode='new' — تغيير ملكية على نفس الـ record
-          // الـ id والـ memberNumber والـ expiryDate وكل الـ sessions/idCard/nationalId... كلها بتفضل زي ما هي
-          // اللي بيتغير: name + phone + profileImage فقط + نوتة بالتغيير
+          // الـ id والـ memberNumber والـ expiryDate وكل الـ sessions كلها بتفضل زي ما هي
+          // اللي بيتغير: name + phone + profileImage + الرقم القومي + تاريخ الميلاد + صور البطاقة + نوتة بالتغيير
           const identityNote = `\n[تغيير ملكية العضوية: ${fromMember.name} (${fromMember.phone}) → ${newMember!.name.trim()} (${newMember!.phone.trim()}) في ${today.toISOString().slice(0, 10)}]`
 
           resultRecipient = await tx.member.update({
@@ -226,6 +232,11 @@ export async function POST(request: Request) {
               profileImage: newMember!.profileImage || null,
               //  المالك الجديد ممكن يكون جنسه مختلف عن القديم
               ...(newMember!.gender ? { gender: newMember!.gender } : {}),
+              //  🪪 هوية المالك الجديد — بتحل محل بيانات المالك القديم (القديمة محفوظة في الإيصال)
+              nationalId: newMember!.nationalId ? String(newMember!.nationalId).trim() || null : null,
+              birthDate: newMember!.birthDate ? new Date(newMember!.birthDate) : null,
+              idCardFront: newMember!.idCardFront || null,
+              idCardBack: newMember!.idCardBack || null,
               notes: (fromMember.notes || '') + identityNote,
               transferredFromPhone: fromMember.phone, // 📤 الرقم القديم قبل تغيير الملكية
               transferredFromAt: today,
@@ -268,11 +279,17 @@ export async function POST(request: Request) {
                 name: fromMember.name,
                 phone: fromMember.phone,
                 profileImage: fromMember.profileImage || null,
+                nationalId: (fromMember as any).nationalId || null,
+                birthDate: (fromMember as any).birthDate || null,
+                idCardFront: (fromMember as any).idCardFront || null,
+                idCardBack: (fromMember as any).idCardBack || null,
               },
               newOwner: {
                 name: newMember!.name.trim(),
                 phone: newMember!.phone.trim(),
                 profileImage: newMember!.profileImage || null,
+                nationalId: newMember!.nationalId || null,
+                birthDate: newMember!.birthDate || null,
               },
               memberId: fromMember.id,
               remainingDays,
@@ -284,6 +301,8 @@ export async function POST(request: Request) {
               memberName: newMember!.name.trim(),
               memberNumber: fromMember.memberNumber,
               phone: newMember!.phone.trim(),
+              ...(newMember!.nationalId ? { nationalId: newMember!.nationalId } : {}),
+              ...(newMember!.birthDate ? { birthDate: newMember!.birthDate } : {}),
             }
 
         const receiptNumber = await getNextReceiptNumber(tx)

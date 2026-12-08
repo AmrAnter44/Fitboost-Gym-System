@@ -8,6 +8,7 @@ import { displayPhone } from '../lib/maskPhone'
 import { calculateRemainingDays, formatDateYMD } from '../lib/dateFormatter'
 import Paymentmethodselector from './Paymentmethodselector'
 import ImageUpload from './ImageUpload'
+import NationalIdInput from './NationalIdInput'
 import type { PaymentMethod } from '../lib/paymentHelpers'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
@@ -84,6 +85,11 @@ export default function TransferMembershipForm({ member, onClose, onSuccess }: P
   const [newPhone, setNewPhone] = useState('')
   const [newGender, setNewGender] = useState('')
   const [profileImage, setProfileImage] = useState<string | null>(null)
+  const [newNationalId, setNewNationalId] = useState('')
+  const [newNationalIdIsPassport, setNewNationalIdIsPassport] = useState(false)
+  const [newBirthDate, setNewBirthDate] = useState('')
+  const [idCardFront, setIdCardFront] = useState<string | null>(null)
+  const [idCardBack, setIdCardBack] = useState<string | null>(null)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -163,6 +169,9 @@ export default function TransferMembershipForm({ member, onClose, onSuccess }: P
         return locale === 'ar' ? 'رقم الهاتف غير صحيح' : 'Invalid phone number'
       }
       if (settings.mixedGymEnabled && !newGender) return locale === 'ar' ? 'حدد جنس المالك الجديد' : 'Choose the new owner gender'
+      if (newNationalId.trim() && !newNationalIdIsPassport && newNationalId.trim().length !== 14) {
+        return locale === 'ar' ? 'الرقم القومي لازم يكون 14 رقم' : 'National ID must be 14 digits'
+      }
     }
     return null
   }
@@ -189,6 +198,10 @@ export default function TransferMembershipForm({ member, onClose, onSuccess }: P
           name: newName.trim(),
           phone: newPhone.trim(),
           profileImage,
+          nationalId: newNationalId.trim() || null,
+          birthDate: newBirthDate || null,
+          idCardFront: idCardFront || null,
+          idCardBack: idCardBack || null,
           ...(settings.mixedGymEnabled && newGender ? { gender: newGender } : {}),
         }
       }
@@ -387,8 +400,8 @@ export default function TransferMembershipForm({ member, onClose, onSuccess }: P
           <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 p-4 mb-5 space-y-4">
             <div className="bg-blue-50 dark:bg-blue-900/20 ring-1 ring-blue-200 dark:ring-blue-900/50 rounded-lg p-3 text-xs text-blue-800 dark:text-blue-200">
               {locale === 'ar'
-                ? <>العضوية <span className="font-mono font-bold">#{member.memberNumber || '—'}</span> هتفضل نفسها — هنحدّث بس <b>الاسم والتليفون والصورة</b> للمالك الجديد. الاشتراك وكل بياناته بتفضل زي ما هي.</>
-                : <>Membership <span className="font-mono font-bold">#{member.memberNumber || '—'}</span> stays the same — only <b>name, phone, and photo</b> are updated for the new owner. The subscription and all data stay attached.</>}
+                ? <>العضوية <span className="font-mono font-bold">#{member.memberNumber || '—'}</span> هتفضل نفسها — هنحدّث <b>الاسم والتليفون والصورة والرقم القومي وتاريخ الميلاد وصورة البطاقة</b> للمالك الجديد. الاشتراك وكل بياناته بتفضل زي ما هي.</>
+                : <>Membership <span className="font-mono font-bold">#{member.memberNumber || '—'}</span> stays the same — only <b>name, phone, photo, national ID, birth date and ID card</b> are updated for the new owner. The subscription and all data stay attached.</>}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -417,6 +430,47 @@ export default function TransferMembershipForm({ member, onClose, onSuccess }: P
                   data-new-owner-phone
                   className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 font-mono"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <NationalIdInput
+                ar={locale === 'ar'}
+                value={newNationalId}
+                onChange={setNewNationalId}
+                onPassportChange={setNewNationalIdIsPassport}
+                label={locale === 'ar' ? 'الرقم القومي' : 'National ID'}
+                labelClassName="block text-sm font-bold text-gray-700 dark:text-gray-300"
+                nationalPlaceholder="29512345678901"
+                inputClassName="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200 font-mono"
+              />
+              <div>
+                <label htmlFor="new-owner-birthdate" className="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                  {locale === 'ar' ? 'تاريخ الميلاد' : 'Birth Date'}
+                </label>
+                <input
+                  id="new-owner-birthdate"
+                  type="date"
+                  value={newBirthDate}
+                  onChange={(e) => setNewBirthDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors duration-200"
+                />
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-gray-800 ring-1 ring-purple-200 dark:ring-purple-900/50 rounded-lg p-3">
+              <p className="text-xs font-bold text-purple-700 dark:text-purple-300 mb-2">
+                {locale === 'ar' ? 'صورة البطاقة' : 'ID Card'}
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <p className="text-xs font-bold text-gray-600 dark:text-gray-300 mb-1.5">{locale === 'ar' ? 'الوش' : 'Front'}</p>
+                  <ImageUpload currentImage={idCardFront} onImageChange={(url) => setIdCardFront(url)} variant="idCard" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-gray-600 dark:text-gray-300 mb-1.5">{locale === 'ar' ? 'الضهر' : 'Back'}</p>
+                  <ImageUpload currentImage={idCardBack} onImageChange={(url) => setIdCardBack(url)} variant="idCard" />
+                </div>
               </div>
             </div>
 

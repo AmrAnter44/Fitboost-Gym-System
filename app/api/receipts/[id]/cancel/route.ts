@@ -25,8 +25,8 @@ export async function POST(
     const { reason, refundMethod, refundAmount } = await request.json()
     const receiptId = params.id
 
-    // ✅ التحقق من طريقة استرجاع الفلوس (كاش أو إنستاباي)
-    const validRefundMethods = ['cash', 'instapay']
+    // ✅ التحقق من طريقة استرجاع الفلوس (كاش أو إنستاباي أو محفظة)
+    const validRefundMethods = ['cash', 'instapay', 'wallet']
     const safeRefundMethod = validRefundMethods.includes(refundMethod) ? refundMethod : null
 
     // جلب الإيصال
@@ -66,7 +66,7 @@ export async function POST(
             type: 'gym_expense',
             amount: safeRefundAmount,          // المبلغ اللي المستخدم كتبه (أو كامل الإيصال)
             description: `مرتجع إيصال #${receipt.receiptNumber}${reason ? ` - ${reason}` : ''}`,
-            paymentMethod: safeRefundMethod,   // كاش أو إنستاباي
+            paymentMethod: safeRefundMethod,   // كاش أو إنستاباي أو محفظة
             category: 'مرتجعات',
           }
         })

@@ -1,7 +1,6 @@
 // نظام طباعة موحد - مع إضافة اسم الموظف + تحويل PDF
 import { normalizePaymentMethod, isMultiPayment } from './paymentHelpers'
 import { printAndSaveArabicPDF } from './pdfSystemArabic'
-import { THEME_COLORS } from './theme'
 
 interface ReceiptData {
   receiptNumber: number
@@ -100,6 +99,112 @@ function generateReceiptHTML(data: ReceiptData): string {
   // اسم الموظف + اسم السيلز
   const staffName = details.staffName || ''
   const salesPersonName = details.salesPersonName || ''
+  // 🎨 لون السيستم الحالي (من الإعدادات) — بيتقري من الصفحة وقت الطباعة
+  const cssVar = (name: string, fallback: string) => {
+    try {
+      if (typeof document === 'undefined') return fallback
+      const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+      return v || fallback
+    } catch { return fallback }
+  }
+  // اللون بيظهر كلمسة خفيفة بس (خطوط + علامات صغيرة) — المساحات الكبيرة محايدة عشان مايبقاش فاقع
+  const primary = cssVar('--color-primary-600', '#6b7280')        // الخطوط والعلامات
+  const primarySoft = cssVar('--color-primary-50', '#f3f4f6')      // خلفية فاتحة جدًا
+  const primaryDeep = cssVar('--color-primary-800', '#1f2937')     // نص على الخلفية الفاتحة
+  const ink = '#1f2937'
+
+  const hasPaidBreakdown = details.paidAmount !== undefined || (details.remainingAmount && details.remainingAmount > 0)
+  const totalLabel = hasPaidBreakdown ? (isPayment ? 'المدفوع اليوم' : 'سعر الاشتراك') : 'الإجمالي'
+
+  // صف معلومة (بيتخفي لو مفيش قيمة)
+  const infoRow = (label: string, value: any) =>
+    value !== undefined && value !== null && value !== ''
+      ? `<tr><td class="lbl">${label}</td><td class="val">${value}</td></tr>`
+      : ''
+
+  // 🎁 مميزات الاشتراك (فريز + خدمات مجانية) — تظهر قبل فترة الاشتراك
+  const benefitItems: Array<[string, any]> = [
+    ['أيام فريز', details.remainingFreezeDays],
+    ['جلسات برايفت', details.freePTSessions],
+    ['جلسات تغذية', details.freeNutritionSessions],
+    ['جلسات علاج طبيعي', details.freePhysioSessions],
+    ['حصص جماعية', details.freeGroupClassSessions],
+    ['فحوصات إنبودي', details.inBodyScans],
+    ['دعوات', details.invitations],
+  ]
+  const benefits = benefitItems.filter(([, v]) => Number(v) > 0)
+  const benefitsBox = benefits.length
+    ? `<div class="card">
+        <div class="card-title">مميزات الاشتراك</div>
+        <div class="chips">
+          ${benefits.map(([label, v]) => `<div class="chip"><div class="chip-val">${Number(v)}</div><div class="chip-lbl">${label}</div></div>`).join('')}
+        </div>
+      </div>`
+    : ''
+
+  const periodBox = details.startDate || details.expiryDate
+    ? `<div class="card">
+        <div class="card-title">فترة الاشتراك</div>
+        <div class="period">
+          ${details.startDate ? `<div class="p-item"><div class="p-lbl">من</div><div class="p-val"><bdi dir="ltr">${formatDateYMD(details.startDate)}</bdi></div></div>` : ''}
+          ${details.expiryDate ? `<div class="p-item"><div class="p-lbl">إلى</div><div class="p-val"><bdi dir="ltr">${formatDateYMD(details.expiryDate)}</bdi></div></div>` : ''}
+          ${details.subscriptionDays ? `<div class="p-item"><div class="p-lbl">المدة</div><div class="p-val">${details.subscriptionDays} يوم</div></div>` : ''}
+        </div>
+      </div>`
+    : ''
+
+  const listCard = (title: string, lines: string[]) => {
+    const l = lines.filter(Boolean)
+    return l.length ? `<div class="card"><div class="card-title">${title}</div><ul class="list">${l.map(x => `<li>${x}</li>`).join('')}</ul></div>` : ''
+  }
+
+  const renewalDatesBox = isRenewal && (details.newStartDate || details.newExpiryDate)
+    ? listCard('معلومات التجديد', [
+        details.newStartDate ? `من: <b>${formatDateYMD(details.newStartDate)}</b>` : '',
+        details.newExpiryDate ? `إلى: <b>${formatDateYMD(details.newExpiryDate)}</b>` : '',
+        details.subscriptionDays ? `المدة: <b>${details.subscriptionDays} يوم</b>` : '',
+      ])
+    : ''
+
+  const renewalSessionsBox = isRenewal && (details.oldSessionsRemaining !== undefined || details.newSessionsRemaining !== undefined)
+    ? listCard('تفاصيل التجديد', [
+        details.oldSessionsRemaining !== undefined ? `الجلسات قبل التجديد: <b>${details.oldSessionsRemaining}</b>` : '',
+        details.newSessionsRemaining !== undefined ? `الجلسات بعد التجديد: <b>${details.newSessionsRemaining}</b>` : '',
+      ])
+    : ''
+
+  const transferIdentityBox = details.kind === 'membershipTransferIdentity'
+    ? listCard('تغيير ملكية العضوية', [
+        details.previousOwner?.name ? `المالك السابق: <b>${details.previousOwner.name}</b>${details.previousOwner.phone ? ` — ${details.previousOwner.phone}` : ''}` : '',
+        details.newOwner?.name ? `المالك الجديد: <b>${details.newOwner.name}</b>${details.newOwner.phone ? ` — ${details.newOwner.phone}` : ''}` : '',
+        details.remainingDays !== undefined ? `الأيام المتبقية: <b>${details.remainingDays} يوم</b>` : '',
+        details.transferFee !== undefined ? `رسوم النقل: <b>${details.transferFee} ج.م</b>` : '',
+      ])
+    : ''
+
+  const transferBox = details.kind === 'membershipTransfer'
+    ? listCard('نقل عضوية', [
+        details.fromMember?.name ? `من: <b>${details.fromMember.name}</b>${details.fromMember.memberNumber ? ` (#${details.fromMember.memberNumber})` : ''}` : '',
+        details.toMember?.name ? `إلى: <b>${details.toMember.name}</b>${details.toMember.memberNumber ? ` (#${details.toMember.memberNumber})` : ''}${details.toMember.phone ? ` — ${details.toMember.phone}` : ''}` : '',
+        details.transferredDays !== undefined ? `الأيام المنقولة: <b>${details.transferredDays} يوم</b>` : '',
+        details.toNewExpiryDate ? `تاريخ الانتهاء الجديد: <b>${formatDateYMD(details.toNewExpiryDate)}</b>` : '',
+        details.transferFee !== undefined ? `رسوم النقل: <b>${details.transferFee} ج.م</b>` : '',
+      ])
+    : ''
+
+  // 💰 تفاصيل الفلوس
+  const moneyRows = [
+    isPayment && details.subscriptionPrice ? `<tr><td>سعر الاشتراك الكامل</td><td class="num">${details.subscriptionPrice} ج.م</td></tr>` : '',
+    isPayment && details.previousRemaining !== undefined ? `<tr><td>الباقي قبل الدفع</td><td class="num">${details.previousRemaining} ج.م</td></tr>` : '',
+    details.sessionsPurchased && details.pricePerSession ? `<tr><td>سعر الجلسة</td><td class="num">${details.pricePerSession} ج.م</td></tr>` : '',
+    details.upgradeAmount ? `<tr><td>سعر الترقية الكامل</td><td class="num">${details.upgradeAmount} ج.م</td></tr>` : '',
+    details.balanceDeducted && details.balanceDeducted > 0 ? `<tr class="green"><td>باقي مبلغ</td><td class="num">${details.balanceDeducted} ج.م</td></tr>` : '',
+    details.discount && details.discount > 0 && details.originalPrice ? `<tr class="muted"><td>السعر الأصلي</td><td class="num"><s>${details.originalPrice} ج.م</s></td></tr>` : '',
+    details.discount && details.discount > 0 && details.originalPrice ? `<tr class="orange"><td>الخصم</td><td class="num">- ${details.discount} ج.م</td></tr>` : '',
+    details.paidAmount !== undefined ? `<tr><td>المبلغ المدفوع</td><td class="num">${details.paidAmount} ج.م</td></tr>` : '',
+    details.remainingAmount && details.remainingAmount > 0 ? `<tr class="red"><td>المتبقي</td><td class="num">${details.remainingAmount} ج.م</td></tr>` : '',
+    `<tr><td>طريقة الدفع</td><td class="num">${paymentMethodDisplay}</td></tr>`,
+  ].join('')
 
   return `
 <!DOCTYPE html>
@@ -110,507 +215,245 @@ function generateReceiptHTML(data: ReceiptData): string {
   <link href="/fonts/almarai.css" rel="stylesheet">
   <title>إيصال ${receiptNumber}</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    @page {
-      size: A4;
-      margin: 8mm;
-    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    @page { size: A4; margin: 7mm; }
 
     body {
       font-family: 'Almarai', Tahoma, 'Segoe UI', Arial, sans-serif;
       width: 100%;
       max-width: 700px;
-      padding: 5mm;
-      background: #ffffff;
-      color: #000;
-      font-size: 13px;
-      line-height: 1.3;
-      direction: rtl;
-      unicode-bidi: bidi-override;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: geometricPrecision;
       margin: 0 auto;
-      box-sizing: border-box;
+      padding: 2mm;
+      background: #ffffff;
+      color: #111827;
+      font-size: 12.5px;
+      line-height: 1.35;
+      direction: rtl;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: geometricPrecision;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
 
+    /* ===== الهيدر ===== */
     .header {
-      display: flex;
-      align-items: center;
-      border-bottom: 1px dashed #000;
-      padding-bottom: 4px;
-      margin-bottom: 4px;
-      gap: 10px;
-    }
-
-    .header-logo {
-      flex-shrink: 0;
-    }
-
-    .header-text {
-      flex: 1;
       text-align: center;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #d1d5db;
     }
+    .header img { width: 56px; height: 56px; object-fit: contain; display: block; margin: 0 auto 2px; }
+    .header h1 { font-size: 24px; font-weight: 800; color: #111827; line-height: 1.2; }
+    .doc-title { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 4px; }
+    .doc-title span { font-size: 16px; font-weight: 800; color: ${ink}; }
+    .doc-title i { display: block; width: 40px; height: 2px; border-radius: 2px; background: ${primary}; }
+    .header .sub { font-size: 11.5px; color: #6b7280; margin-top: 1px; }
 
-    .header-spacer {
-      flex-shrink: 0;
+    /* ===== شريط البيانات ===== */
+    .meta {
+      display: flex;
+      gap: 6px;
+      margin: 6px 0;
     }
-
-    .header h1 {
-      font-size: 18px;
-      font-weight: bold;
-      margin-bottom: 1px;
-    }
-
-    .header p {
-      font-size: 12px;
-      margin: 1px 0;
-      color: #333;
-    }
-
-    .payment-method-inline {
-      font-size: 12px;
-      font-weight: bold;
-      margin: 2px 0;
-      line-height: 1.3;
-    }
-
-    .staff-info {
+    .meta .m {
+      flex: 1;
       background: #f3f4f6;
-      border: 1px solid #d1d5db;
-      padding: 3px;
-      border-radius: 3px;
-      font-size: 11px;
-      margin: 3px 0;
-      text-align: center;
-      color: #374151;
+      border-radius: 8px;
+      padding: 4px 10px;
     }
+    .meta .m-lbl { font-size: 10.5px; color: #6b7280; }
+    .meta .m-val { font-size: 13px; font-weight: 700; margin-top: 1px; }
 
-    .staff-info strong {
-      color: #1f2937;
-      font-weight: 700;
+    /* ===== الكروت ===== */
+    .card {
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 5px 12px;
+      margin-bottom: 6px;
+      page-break-inside: avoid;
+      break-inside: avoid;
     }
-
-    .info-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin: 2px 0;
-      padding: 1px 0;
-      font-size: 12px;
-      background: #ffffff;
-      white-space: nowrap;
-    }
-
-    .info-row strong {
-      font-weight: 600;
-      flex-shrink: 0;
-      margin-left: 5px;
-      font-size: 12px;
-    }
-
-    .info-row span {
-      text-align: left;
-      white-space: nowrap;
-      font-size: 12px;
-      flex: 1;
-      min-width: 0;
-    }
-
-    .details {
-      border-top: 1px solid #000;
-      border-bottom: 1px solid #000;
-      padding: 4px 0;
-      margin-top: 4px;
+    .card-title {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: ${ink};
+      border-right: 3px solid ${primary};
+      padding-right: 6px;
       margin-bottom: 4px;
+      padding-bottom: 3px;
+      border-bottom: 1px dashed #e5e7eb;
     }
 
-    .details h3 {
-      font-size: 14px;
-      font-weight: bold;
-      margin-bottom: 3px;
+    .info { width: 100%; border-collapse: collapse; }
+    .info td { padding: 1.5px 0; font-size: 12.5px; vertical-align: top; }
+    .info td.lbl { color: #6b7280; width: 32%; }
+    .info td.val { font-weight: 700; }
+
+    .member-no {
+      display: inline-block;
+      background: ${primarySoft};
+      color: ${primaryDeep};
+      border: 1px solid ${primary};
+      border-radius: 6px;
+      padding: 1px 10px;
+      font-weight: 800;
     }
 
-    .detail-item {
-      margin: 2px 0;
-      font-size: 12px;
-      line-height: 1.3;
-    }
-
-    .detail-item strong {
-      font-weight: 600;
-      margin-left: 4px;
-    }
-
-    .member-number {
-      font-size: 14px;
-      font-weight: bold;
-      color: ${THEME_COLORS.primary[600]};
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      flex: 1 1 90px;
       text-align: center;
-      margin: 3px 0;
-      padding: 4px;
-      background: #ffffff;
-      border-radius: 3px;
-      border: 1px solid ${THEME_COLORS.primary[600]};
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 3px 4px;
     }
+    .chip-val { font-size: 16px; font-weight: 800; color: ${ink}; line-height: 1.1; }
+    .chip-lbl { font-size: 11px; color: #374151; margin-top: 2px; }
 
-    .date-box {
-      background: #ffffff;
-      border: 1px solid ${THEME_COLORS.primary[500]};
-      border-radius: 3px;
-      padding: 4px;
-      margin: 3px 0;
-      font-family: 'Courier New', monospace;
-    }
+    .period { display: flex; gap: 6px; }
+    .p-item { flex: 1; text-align: center; background: #f9fafb; border-radius: 8px; padding: 3px 4px; }
+    .p-lbl { font-size: 11px; color: #6b7280; }
+    .p-val { font-size: 13.5px; font-weight: 800; margin-top: 1px; }
 
-    .date-box p {
-      margin: 1px 0;
-      font-size: 11px;
-      line-height: 1.3;
-    }
+    .list { list-style: none; }
+    .list li { font-size: 12.5px; padding: 2px 0; }
+    .list li::before { content: '•'; color: ${primary}; margin-left: 6px; font-weight: 800; }
 
-    .date-value {
-      font-weight: bold;
-      color: #1e40af;
-    }
-
-    .renewal-info {
-      background: #ffffff;
-      border: 1px solid #10b981;
-      border-radius: 3px;
-      padding: 4px;
-      margin: 3px 0;
-    }
-
-    .renewal-info p {
-      margin: 1px 0;
-      font-size: 11px;
-      line-height: 1.3;
-    }
+    .money { width: 100%; border-collapse: collapse; }
+    .money td { padding: 2px 0; font-size: 12.5px; border-bottom: 1px solid #f3f4f6; }
+    .money td.num { text-align: left; font-weight: 700; }
+    .money tr:last-child td { border-bottom: none; }
+    .money tr.red td { color: #dc2626; font-weight: 800; }
+    .money tr.green td { color: #059669; }
+    .money tr.orange td { color: #ea580c; }
+    .money tr.muted td { color: #6b7280; }
 
     .total {
       display: flex;
       justify-content: space-between;
-      font-size: 16px;
-      font-weight: bold;
-      margin: 4px 0;
-      padding: 4px 0;
-      border-top: 2px solid #000;
-    }
-
-    .terms {
+      align-items: center;
       background: #f9fafb;
-      border: 1px solid #d1d5db;
-      border-radius: 3px;
-      padding: 5px 8px;
-      margin: 5px 0;
-      /*  منع الـ section إنه يتقسّم بين صفحتين */
-      page-break-inside: avoid;
-      break-inside: avoid;
+      color: ${ink};
+      border: 1px solid #e5e7eb;
+      border-right: 5px solid ${primary};
+      border-radius: 10px;
+      padding: 6px 14px;
+      margin: 6px 0;
     }
+    .total .t-lbl { font-size: 14px; font-weight: 700; }
+    .total .t-val { font-size: 20px; font-weight: 800; }
+    .total .t-val small { font-size: 12px; font-weight: 600; opacity: .8; }
 
-    .terms h4 {
-      font-size: 12px;
-      font-weight: bold;
-      margin-bottom: 2px;
-      color: #1f2937;
-      page-break-after: avoid;
-      break-after: avoid;
-    }
-
-    .terms p {
-      font-size: 10px;
-      line-height: 1.5;
-      color: #374151;
-      white-space: pre-line;
-      /*  word-break عشان النص العربي ينكسر سطر صح بدون قص حروف */
-      word-break: normal;
-      overflow-wrap: break-word;
-      /*  منع الفقرة من قطع نفسها بين صفحتين */
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
+    .staff { font-size: 11.5px; color: #4b5563; margin-bottom: 6px; }
+    .staff b { color: #111827; }
 
     .footer {
       text-align: center;
-      margin-top: 5px;
-      font-size: 11px;
-      color: #555;
-      border-top: 1px dashed #000;
+      margin-top: 4px;
       padding-top: 4px;
+      border-top: 1px dashed #d1d5db;
+    }
+    .footer .welcome { font-size: 13px; font-weight: 800; color: #374151; }
+    .footer .no-refund { font-size: 14px; font-weight: 800; color: #dc2626; margin-top: 2px; }
+
+    .terms {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 6px 12px;
+      margin-top: 6px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .terms h4 { font-size: 16px; font-weight: 800; margin-bottom: 2px; color: #1f2937; }
+    .terms p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #374151;
+      white-space: pre-line;
+      word-break: normal;
+      overflow-wrap: break-word;
     }
 
-    .footer p {
-      margin: 1px 0;
+    .signatures {
+      display: flex;
+      justify-content: space-between;
+      gap: 40px;
+      margin-top: 14px;
+      page-break-inside: avoid;
+      break-inside: avoid;
     }
-
-    .remaining {
-      color: #dc2626;
-      font-weight: bold;
-    }
-
-    @media print {
-      body {
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-      }
-    }
+    .signature-line { flex: 1; text-align: center; font-size: 13px; font-weight: 700; }
+    .signature-line .line { border-bottom: 1px solid #111827; height: 30px; margin-bottom: 3px; }
   </style>
 </head>
 <body>
   <div class="header">
-    ${gymLogo ? `<div class="header-logo"><img src="${gymLogo}" alt="logo" style="width: 80px; height: 80px; object-fit: contain; filter: drop-shadow(0 4px 12px rgba(0,0,0,0.5)) drop-shadow(0 2px 4px rgba(0,0,0,0.4));"/></div>` : ''}
-    <div class="header-text">
-      <h1>${gymName || 'Gym System'}</h1>
-      <p>إيصال استلام</p>
-      <p>${type}</p>
-    </div>
-    ${gymLogo ? `<div class="header-spacer" style="width: 80px;"></div>` : ''}
+    ${gymLogo ? `<img src="${gymLogo}" alt="logo"/>` : ''}
+    <h1>${gymName || 'Gym System'}</h1>
+    <div class="doc-title"><i></i><span>عقد</span><i></i></div>
+    <div class="sub">${getTypeLabel(type)}</div>
   </div>
 
-  ${staffName ? `<div class="staff-info">👷 <strong>الموظف:</strong> ${staffName}</div>` : ''}
-  ${salesPersonName ? `<div class="staff-info">💼 <strong>السيلز:</strong> ${salesPersonName}</div>` : ''}
-
-  <div class="info-row">
-    <strong>رقم الإيصال:</strong>
-    <span>#${receiptNumber}</span>
-  </div>
-  <div class="info-row">
-    <strong>التاريخ:</strong>
-    <span>${formattedDateOnly}</span>
-  </div>
-  <div class="info-row">
-    <strong>الوقت:</strong>
-    <span>${formattedTimeOnly}</span>
+  <div class="meta">
+    <div class="m"><div class="m-lbl">رقم الإيصال</div><div class="m-val">#${receiptNumber}</div></div>
+    <div class="m"><div class="m-lbl">التاريخ</div><div class="m-val">${formattedDateOnly}</div></div>
+    <div class="m"><div class="m-lbl">الوقت</div><div class="m-val">${formattedTimeOnly}</div></div>
   </div>
 
-  <div class="details">
-    <h3>تفاصيل العملية:</h3>
-    
-    ${details.memberNumber ? `
-      <div class="member-number">
-        رقم العضوية: ${details.memberNumber}
-      </div>
-    ` : ''}
-    
-    ${details.ptNumber ? `
-      <div class="member-number">
-        رقم اشتراك البرايفت: ${details.ptNumber}
-      </div>
-    ` : ''}
-    
-    ${details.memberName ? `
-      <div class="detail-item">
-        <strong>الاسم:</strong> ${details.memberName}
-      </div>
-    ` : ''}
+  ${staffName ? `<div class="staff">الموظف: <b>${staffName}</b></div>` : ''}
 
-    ${details.phone ? `
-      <div class="detail-item">
-        <strong>الهاتف:</strong> ${details.phone}
-      </div>
-    ` : ''}
-    
-    ${details.clientName ? `
-      <div class="detail-item">
-        <strong>العميل:</strong> ${details.clientName}
-      </div>
-    ` : ''}
-
-    ${details.packageName ? `
-      <div class="detail-item">
-        <strong>الباقة:</strong> ${escapeHtml(String(details.packageName))}
-      </div>
-    ` : ''}
-    
-    ${details.name ? `
-      <div class="detail-item">
-        <strong>الاسم:</strong> ${details.name}
-      </div>
-    ` : ''}
-
-    ${details.birthDate ? `
-      <div class="detail-item">
-        <strong>تاريخ الميلاد:</strong> ${formatDateYMD(details.birthDate)}
-      </div>
-    ` : ''}
-
-    ${details.nationalId ? `
-      <div class="detail-item">
-        <strong>الرقم القومي:</strong> ${escapeHtml(String(details.nationalId))}
-      </div>
-    ` : ''}
-
-    ${details.notes ? `
-      <div class="detail-item">
-        <strong>ملاحظات:</strong> ${escapeHtml(String(details.notes))}
-      </div>
-    ` : ''}
-
-    ${details.startDate || details.expiryDate ? `
-      <div class="date-box">
-        <p><strong>📅 فترة الاشتراك:</strong></p>
-        ${details.startDate ? `<p>من: <span class="date-value">${formatDateYMD(details.startDate)}</span></p>` : ''}
-        ${details.expiryDate ? `<p>إلى: <span class="date-value">${formatDateYMD(details.expiryDate)}</span></p>` : ''}
-        ${details.subscriptionDays ? `<p>المدة: <span class="date-value">${details.subscriptionDays} يوم</span></p>` : ''}
-      </div>
-    ` : ''}
-    
-    ${isRenewal && (details.newStartDate || details.newExpiryDate) ? `
-      <div class="renewal-info">
-        <p><strong>🔄 معلومات التجديد:</strong></p>
-        ${details.newStartDate ? `<p>• من: ${formatDateYMD(details.newStartDate)}</p>` : ''}
-        ${details.newExpiryDate ? `<p>• إلى: ${formatDateYMD(details.newExpiryDate)}</p>` : ''}
-        ${details.subscriptionDays ? `<p>• المدة: ${details.subscriptionDays} يوم</p>` : ''}
-      </div>
-    ` : ''}
-    
-    ${isRenewal && (details.oldSessionsRemaining !== undefined || details.newSessionsRemaining !== undefined) ? `
-      <div class="renewal-info">
-        <p><strong>🔄 تفاصيل التجديد:</strong></p>
-        ${details.oldSessionsRemaining !== undefined ? `<p>• الجلسات قبل التجديد: ${details.oldSessionsRemaining}</p>` : ''}
-        ${details.newSessionsRemaining !== undefined ? `<p>• الجلسات بعد التجديد: ${details.newSessionsRemaining}</p>` : ''}
-      </div>
-    ` : ''}
-
-    ${details.kind === 'membershipTransferIdentity' ? `
-      <div class="renewal-info">
-        <p><strong>🔁 تغيير ملكية العضوية:</strong></p>
-        ${details.previousOwner?.name ? `<p>• المالك السابق: ${details.previousOwner.name}${details.previousOwner.phone ? ` — ${details.previousOwner.phone}` : ''}</p>` : ''}
-        ${details.newOwner?.name ? `<p>• المالك الجديد: ${details.newOwner.name}${details.newOwner.phone ? ` — ${details.newOwner.phone}` : ''}</p>` : ''}
-        ${details.remainingDays !== undefined ? `<p>• الأيام المتبقية: ${details.remainingDays} يوم</p>` : ''}
-        ${details.transferFee !== undefined ? `<p>• رسوم النقل: ${details.transferFee} ج.م</p>` : ''}
-      </div>
-    ` : ''}
-
-    ${details.kind === 'membershipTransfer' ? `
-      <div class="renewal-info">
-        <p><strong>🔁 نقل عضوية:</strong></p>
-        ${details.fromMember?.name ? `<p>• من: ${details.fromMember.name}${details.fromMember.memberNumber ? ` (#${details.fromMember.memberNumber})` : ''}</p>` : ''}
-        ${details.toMember?.name ? `<p>• إلى: ${details.toMember.name}${details.toMember.memberNumber ? ` (#${details.toMember.memberNumber})` : ''}${details.toMember.phone ? ` — ${details.toMember.phone}` : ''}</p>` : ''}
-        ${details.transferredDays !== undefined ? `<p>• الأيام المنقولة: ${details.transferredDays} يوم</p>` : ''}
-        ${details.toNewExpiryDate ? `<p>• تاريخ الانتهاء الجديد: ${formatDateYMD(details.toNewExpiryDate)}</p>` : ''}
-        ${details.transferFee !== undefined ? `<p>• رسوم النقل: ${details.transferFee} ج.م</p>` : ''}
-      </div>
-    ` : ''}
-
-    <div class="payment-method-inline">
-      <strong>طريقة الدفع:</strong> ${paymentMethodDisplay}
-    </div>
-    
-    ${details.sessionsPurchased ? `
-      <div class="detail-item">
-        <strong>عدد الجلسات:</strong> ${details.sessionsPurchased}
-      </div>
-      ${details.pricePerSession ? `
-        <div class="detail-item">
-          <strong>سعر الجلسة:</strong> ${details.pricePerSession} جنيه
-        </div>
-      ` : ''}
-    ` : ''}
-    
-    ${details.coachName ? `
-      <div class="detail-item">
-        <strong>المدرب:</strong> ${details.coachName}
-      </div>
-    ` : ''}
-    
-    ${details.staffName ? `
-      <div>
-        <strong> الموظف المسجل:</strong> ${details.staffName}
-      </div>
-    ` : ''}
-    
-    ${details.serviceType ? `
-      <div class="detail-item">
-        <strong>نوع الخدمة:</strong> ${details.serviceType === 'DayUse' ? 'يوم استخدام' : 'InBody'}
-      </div>
-    ` : ''}
-    
-    ${isPayment && details.subscriptionPrice ? `
-      <div class="detail-item">
-        <strong>سعر الاشتراك الكامل:</strong> ${details.subscriptionPrice} جنيه
-      </div>
-    ` : ''}
-
-    ${isPayment && details.previousRemaining !== undefined ? `
-      <div class="detail-item">
-        <strong>الباقي قبل الدفع:</strong> ${details.previousRemaining} جنيه
-      </div>
-    ` : ''}
-
-    ${details.upgradeAmount ? `
-      <div class="detail-item">
-        <strong>سعر الترقية الكامل:</strong> ${details.upgradeAmount} جنيه
-      </div>
-    ` : ''}
-
-    ${details.balanceDeducted && details.balanceDeducted > 0 ? `
-      <div class="detail-item" style="color: #059669;">
-        <strong>باقي مبلغ:</strong> ${details.balanceDeducted} جنيه
-      </div>
-    ` : ''}
-
-    ${details.discount && details.discount > 0 && details.originalPrice ? `
-      <div class="detail-item" style="color: #6b7280;">
-        <strong>السعر الأصلي:</strong> <span style="text-decoration: line-through;">${details.originalPrice} جنيه</span>
-      </div>
-      <div class="detail-item" style="color: #ea580c;">
-        <strong>💸 الخصم:</strong> - ${details.discount} جنيه
-      </div>
-    ` : ''}
-
-    ${details.paidAmount !== undefined ? `
-      <div class="detail-item">
-        <strong>المبلغ المدفوع:</strong> ${details.paidAmount} جنيه
-      </div>
-    ` : ''}
-
-    ${details.remainingAmount && details.remainingAmount > 0 ? `
-      <div class="detail-item remaining">
-        <strong>المتبقي:</strong> ${details.remainingAmount} جنيه
-      </div>
-    ` : ''}
-
-    ${(details.paidAmount !== undefined || (details.remainingAmount && details.remainingAmount > 0)) ? `
-      <div class="total">
-        <span>${isPayment ? 'المدفوع اليوم:' : 'سعر الاشتراك:'}</span>
-        <span>${amount} جنيه</span>
-      </div>
-    ` : ''}
+  <div class="card">
+    <div class="card-title">بيانات العميل</div>
+    <table class="info">
+      ${details.memberNumber ? infoRow('رقم العضوية', `<span class="member-no">${details.memberNumber}</span>`) : ''}
+      ${details.ptNumber ? infoRow('رقم اشتراك البرايفت', `<span class="member-no">${details.ptNumber}</span>`) : ''}
+      ${infoRow('الاسم', details.memberName)}
+      ${infoRow('الاسم', details.name)}
+      ${infoRow('العميل', details.clientName)}
+      ${infoRow('الهاتف', details.phone)}
+      ${details.packageName ? infoRow('الباقة', escapeHtml(String(details.packageName))) : ''}
+      ${details.birthDate ? infoRow('تاريخ الميلاد', formatDateYMD(details.birthDate)) : ''}
+      ${details.nationalId ? infoRow('الرقم القومي', escapeHtml(String(details.nationalId))) : ''}
+      ${infoRow('المدرب', details.coachName)}
+      ${details.serviceType ? infoRow('نوع الخدمة', details.serviceType === 'DayUse' ? 'يوم استخدام' : 'إنبودي') : ''}
+      ${details.sessionsPurchased ? infoRow('عدد الجلسات', details.sessionsPurchased) : ''}
+      ${details.notes ? infoRow('ملاحظات', escapeHtml(String(details.notes))) : ''}
+      ${infoRow('السيلز', salesPersonName)}
+    </table>
   </div>
 
-  ${!(details.paidAmount !== undefined || (details.remainingAmount && details.remainingAmount > 0)) ? `
+  ${benefitsBox}
+  ${periodBox}
+  ${renewalDatesBox}
+  ${renewalSessionsBox}
+  ${transferIdentityBox}
+  ${transferBox}
+
+  <div class="card">
+    <div class="card-title">تفاصيل الدفع</div>
+    <table class="money">${moneyRows}</table>
+  </div>
+
   <div class="total">
-    <span>الإجمالي:</span>
-    <span>${amount} جنيه</span>
+    <span class="t-lbl">${totalLabel}</span>
+    <span class="t-val">${amount} <small>جنيه</small></span>
   </div>
-  ` : ''}
 
   <div class="footer">
-    ${isRenewal
-      ? '<p style="color: #10b981; font-weight: bold;">تم تجديد اشتراكك بنجاح 🎉</p>'
-      : `<p style="color: ${THEME_COLORS.primary[500]}; font-weight: bold;">مرحباً بك معنا 🎉</p>`
-    }
-    <p style="font-size: 14px; margin-top: 6px; font-weight: bold; color: #dc2626;">
-      الاشتراك لا يرد
-    </p>
+    <div class="welcome">${isRenewal ? 'تم تجديد اشتراكك بنجاح 🎉' : 'مرحباً بك معنا 🎉'}</div>
+    <div class="no-refund">الاشتراك لا يرد</div>
     ${data.showAppLinks ? `
-    <div style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed #ccc; text-align: center;">
+    <div style="margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e5e7eb; text-align: center;">
       <p style="font-size: 11px; color: #555; margin-bottom: 8px; font-weight: bold;">📱 حمّل تطبيقنا</p>
       <div style="display: flex; justify-content: center; gap: 20px; flex-wrap: wrap; align-items: flex-end;">
         <div style="text-align: center;">
           <img src="/adnroid.png" style="width: 80px; height: 80px; object-fit: contain;" alt="Android QR" />
-          <p style="font-size: 9px; color: #3ddc84; margin-top: 3px; font-weight: bold;">🤖 Android</p>
+          <p style="font-size: 9px; color: #3ddc84; margin-top: 3px; font-weight: bold;">أندرويد</p>
         </div>
         <div style="text-align: center;">
           <img src="/ios.png" style="width: 80px; height: 80px; object-fit: contain;" alt="iOS QR" />
-          <p style="font-size: 9px; color: #555; margin-top: 3px; font-weight: bold;">🍎 iOS</p>
+          <p style="font-size: 9px; color: #555; margin-top: 3px; font-weight: bold;">آيفون</p>
         </div>
       </div>
     </div>
@@ -619,10 +462,15 @@ function generateReceiptHTML(data: ReceiptData): string {
 
   ${receiptTerms ? `
   <div class="terms">
-    <h4>الشروط والأحكام:</h4>
+    <h4>الشروط والأحكام</h4>
     <p>${escapeHtml(receiptTerms)}</p>
   </div>
   ` : ''}
+
+  <div class="signatures">
+    <div class="signature-line"><div class="line"></div>توقيع العضو</div>
+    <div class="signature-line"><div class="line"></div>توقيع الإدارة</div>
+  </div>
 </body>
 </html>
   `
