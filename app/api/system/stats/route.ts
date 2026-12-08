@@ -1,7 +1,7 @@
 // app/api/system/stats/route.ts
 import { NextResponse } from 'next/server'
 import os from 'os'
-import si from 'systeminformation'
+import { readMemory, readCpuLoad, readCpuInfo, readDisk, readTemperature } from '../../../../lib/systemReadings'
 import { verifyAuth } from '../../../../lib/auth'
 import { ensureSamplerStarted } from '../../../../lib/systemStatsLogger'
 
@@ -25,34 +25,25 @@ export async function GET(request: Request) {
       return NextResponse.json(cache.data)
     }
 
-    const [mem, load, temp, cpu, fs] = await Promise.all([
-      si.mem(),
-      si.currentLoad(),
-      si.cpuTemperature().catch(() => ({ main: null as number | null })),
-      si.cpu().catch(() => null),
-      si.fsSize().catch(() => [] as Awaited<ReturnType<typeof si.fsSize>>),
+    //  القراءات التقيلة (المعالج/الهارد/الحرارة) عليها كاش في lib/systemReadings —
+    //  الرام وحمل المعالج بس هما اللي بيتقروا كل مرة (وهما سريعين)
+    const [load, cpuInfo, disk, temp] = await Promise.all([
+      readCpuLoad(),
+      readCpuInfo(),
+      readDisk(),
+      readTemperature(),
     ])
 
-    // القرص الرئيسي = الأكبر حجمًا (عادةً قرص النظام)
-    const mainDisk = fs.filter(d => d.size > 0).sort((a, b) => b.size - a.size)[0] ?? null
-
-    const usedMem = mem.total - mem.available
     const data = {
-      mem: {
-        total: mem.total,
-        used: usedMem,
-        percent: Math.round((usedMem / mem.total) * 100),
-      },
+      mem: readMemory(),
       cpu: {
-        load: Math.round(load.currentLoad),
-        cores: cpu?.cores ?? os.cpus().length,
-        model: cpu ? `${cpu.manufacturer} ${cpu.brand}`.trim() : os.cpus()[0]?.model ?? '',
+        load,
+        cores: cpuInfo.cores,
+        model: cpuInfo.model,
       },
       // بعض الأجهزة (خاصة بدون صلاحيات admin على ويندوز) لا توفر قراءة الحرارة
-      temp: typeof temp.main === 'number' && temp.main > 0 ? Math.round(temp.main) : null,
-      disk: mainDisk
-        ? { total: mainDisk.size, used: mainDisk.used, percent: Math.round(mainDisk.use) }
-        : null,
+      temp,
+      disk,
       uptime: Math.round(os.uptime()),
       appMem: process.memoryUsage().rss,
     }

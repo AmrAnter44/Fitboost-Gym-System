@@ -3,7 +3,7 @@
 
 import fs from 'fs'
 import path from 'path'
-import si from 'systeminformation'
+import { readMemory, readCpuLoad, readTemperature } from './systemReadings'
 
 const LOG_DIR = path.join(process.cwd(), 'logs')
 const LOG_FILE = path.join(LOG_DIR, 'system-stats-log.json')
@@ -58,17 +58,13 @@ function persist(entries: StatsLogEntry[]): void {
 
 async function sample(): Promise<void> {
   try {
-    const [mem, load, temp] = await Promise.all([
-      si.mem(),
-      si.currentLoad(),
-      si.cpuTemperature().catch(() => ({ main: null as number | null })),
-    ])
+    const [load, temp] = await Promise.all([readCpuLoad(), readTemperature()])
     const entries = getEntries()
     entries.push({
       at: Date.now(),
-      mem: Math.round(((mem.total - mem.available) / mem.total) * 100),
-      cpu: Math.round(load.currentLoad),
-      temp: typeof temp.main === 'number' && temp.main > 0 ? Math.round(temp.main) : null,
+      mem: readMemory().percent,
+      cpu: load,
+      temp,
       app: Math.round(process.memoryUsage().rss / 1024 ** 2),
     })
     if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES)

@@ -1,11 +1,14 @@
 'use client'
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
+import { useRouter } from 'next/navigation'
 import { safeStorage } from '../lib/safeStorage'
 
 export const MAX_TABS = 3
 export const MAIN_TAB_ID = 'main'
 const STORAGE_KEY = 'gymTabs'
+//  رسالة من النافذة الرئيسية للتاب النشط: «روح على المسار ده»
+const NAVIGATE_MSG = 'fitboost:tab-navigate'
 
 export interface Tab {
   id: string
@@ -27,6 +30,12 @@ interface TabsContextType {
   closeTab: (id: string) => void
   activateTab: (id: string) => void
   setTabPath: (id: string, path: string) => void
+  /**
+   * يفتح صفحة في التاب اللي المستخدم شايفه دلوقتي.
+   * السكانر بيفتح البحث في النافذة الرئيسية دايمًا — لو المستخدم واقف على تاب تاني،
+   * router.push العادي كان بيغيّر التاب الرئيسي المخفي فمكانش بيبان حاجة.
+   */
+  navigate: (path: string) => void
 }
 
 const TabsContext = createContext<TabsContextType | null>(null)
@@ -69,6 +78,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   const [isEmbedded, setIsEmbedded] = useState(false)
   const [isReady, setIsReady] = useState(false)
   const [nextTabId, setNextTabId] = useState<string | null>(null)
+  const router = useRouter()
 
   useEffect(() => {
     // داخل iframe: لا تابات متداخلة ولا كتابة على gymTabs (النافذة العلوية فقط)
@@ -95,6 +105,34 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     }
     safeStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
   }, [tabs, activeTabId, isReady, isEmbedded])
+
+  //  جوه التاب (iframe): نسمع طلبات التنقل من النافذة الرئيسية (نفس الأصل بس)
+  useEffect(() => {
+    if (!isEmbedded) return
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent) return
+      const data = e.data
+      if (!data || data.type !== NAVIGATE_MSG || typeof data.path !== 'string') return
+      if (!SAFE_PATH_RE.test(data.path)) return
+      router.push(data.path)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [isEmbedded, router])
+
+  const navigate = (path: string) => {
+    if (!SAFE_PATH_RE.test(path)) return
+    if (!isEmbedded && activeTabId !== MAIN_TAB_ID) {
+      const frame = document.querySelector<HTMLIFrameElement>(`iframe[data-tab-id="${CSS.escape(activeTabId)}"]`)
+      if (frame?.contentWindow) {
+        frame.contentWindow.postMessage({ type: NAVIGATE_MSG, path }, window.location.origin)
+        return
+      }
+      // التاب مش جاهز لسه — نرجع للتاب الرئيسي ونفتح فيه
+      setActiveTabId(MAIN_TAB_ID)
+    }
+    router.push(path)
+  }
 
   const canAddTab = tabs.length < MAX_TABS
 
@@ -133,7 +171,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
 
   return (
     <TabsContext.Provider
-      value={{ tabs, activeTabId, isEmbedded, isReady, canAddTab, nextTabId, openTab, closeTab, activateTab, setTabPath }}
+      value={{ tabs, activeTabId, isEmbedded, isReady, canAddTab, nextTabId, openTab, closeTab, activateTab, setTabPath, navigate }}
     >
       {children}
     </TabsContext.Provider>

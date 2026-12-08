@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { InvitationModal, SimpleServiceModal } from './ServiceDeductionModals'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useSearch } from '../contexts/SearchContext'
+import { useTabs } from '../contexts/TabsContext'
 import { useServiceSettings } from '../contexts/ServiceSettingsContext'
 import { LoadingScreen } from './Spinner'
 import { useToast } from '../contexts/ToastContext'
@@ -181,6 +182,7 @@ const StatusIcon = ({ name, className = 'w-4 h-4' }: { name: string; className?:
 
 export default function SearchModal() {
   const router = useRouter()
+  const { navigate: navigateTab } = useTabs()
   const { isOpen, searchValue, closeSearch } = useSearch()
   const { t, tr, direction, locale } = useLanguage()
   const { settings } = useServiceSettings()
@@ -1004,14 +1006,15 @@ export default function SearchModal() {
     return diffDays
   }
 
+  //  بنفتح في التاب اللي المستخدم شايفه (السكانر بيفتح البحث في النافذة الرئيسية حتى لو تاب تاني ظاهر)
   const handleViewMemberDetails = (memberId: string) => {
     closeSearch()
-    router.push(`/members/${memberId}`)
+    navigateTab(`/members/${memberId}`)
   }
 
   const handleViewPTDetails = (ptId: string) => {
     closeSearch()
-    router.push(`/pt/${ptId}`)
+    navigateTab(`/pt/${ptId}`)
   }
 
   if (!isOpen) return null

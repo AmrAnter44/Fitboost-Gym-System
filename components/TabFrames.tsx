@@ -89,6 +89,7 @@ export default function TabFrames() {
         return (
           <iframe
             key={frame.id}
+            data-tab-id={frame.id}
             src={shouldLoad ? frame.url : undefined}
             title={frame.isSpare ? 'preload' : getTabLabel(
               tabsRef.current.find(tab => tab.id === frame.id)?.currentPath ?? frame.url, t)}
