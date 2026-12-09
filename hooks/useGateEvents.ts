@@ -30,7 +30,9 @@ export interface GateEvent {
 
 const POLL_MS = 3000;
 
-export function useGateEvents(enabled: boolean) {
+//  includeAllowed: بيرجّع الدخول المسموح كمان (شباك السكان) — الافتراضي المرفوض بس (بوب-أب الرفض)
+export function useGateEvents(enabled: boolean, opts: { includeAllowed?: boolean } = {}) {
+  const includeAllowed = !!opts.includeAllowed;
   const [events, setEvents] = useState<GateEvent[]>([]);
   //  ساعة السيرفر مش ساعة المتصفح — فرق الساعتين كان هيضيّع أحداث أو يكرّرها
   const since = useRef<number | null>(null);
@@ -43,7 +45,10 @@ export function useGateEvents(enabled: boolean) {
 
     const tick = async () => {
       try {
-        const qs = since.current ? `?since=${since.current}` : '';
+        const params = new URLSearchParams();
+        if (since.current) params.set('since', String(since.current));
+        if (includeAllowed) params.set('deniedOnly', '0');
+        const qs = params.toString() ? `?${params}` : '';
         const res = await fetch(`/api/gates/recent${qs}`);
         const data = await res.json();
         if (alive && data.success) {
@@ -63,7 +68,7 @@ export function useGateEvents(enabled: boolean) {
 
     tick();
     return () => { alive = false; clearTimeout(timer); };
-  }, [enabled]);
+  }, [enabled, includeAllowed]);
 
   const dismiss = (id: string) => setEvents(prev => prev.filter(e => e.id !== id));
   const clear = () => setEvents([]);

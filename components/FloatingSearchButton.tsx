@@ -3,11 +3,14 @@
 import { useSearch } from '../contexts/SearchContext'
 import { useLanguage } from '../contexts/LanguageContext'
 import { usePermissions } from '../hooks/usePermissions'
+import { useTabs } from '../contexts/TabsContext'
+import { postGateBadge } from '../lib/gateBadgeChannel'
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, viewBox: '0 0 24 24' } as const
 
 export default function FloatingSearchButton() {
-  const { openSearch } = useSearch()
+  const { openSearch, gateBadge } = useSearch()
+  const { isEmbedded } = useTabs()
   const { t, locale } = useLanguage()
   const { user, loading } = usePermissions()
   const direction = locale === 'ar' ? 'rtl' : 'ltr'
@@ -19,8 +22,14 @@ export default function FloatingSearchButton() {
 
   return (
     <button
-      onClick={() => openSearch()}
-      aria-label={`${t('nav.quickSearch')} (Ctrl+K)`}
+      onClick={() => {
+        //  🚪 جوه تاب وفيه ناس دخلوا من البوابة: الشباك الرئيسي هو اللي معاه أسماءهم — نخليه هو اللي يفتح
+        if (isEmbedded && gateBadge > 0) postGateBadge({ type: 'open' })
+        else openSearch()
+      }}
+      aria-label={gateBadge > 0
+        ? `${t('nav.quickSearch')} — ${locale === 'ar' ? `${gateBadge} دخلوا من البوابة` : `${gateBadge} entered via gate`}`
+        : `${t('nav.quickSearch')} (Ctrl+K)`}
       className={`
         fixed bottom-6 end-6
         z-[10040]
@@ -54,6 +63,13 @@ export default function FloatingSearchButton() {
           d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
         />
       </svg>
+
+      {/* 🚪 نقطة حمرا بعدد اللي دخلوا من البوابة والشباك مقفول */}
+      {gateBadge > 0 && (
+        <span className="absolute -top-1 -end-1 z-10 min-w-[22px] h-[22px] px-1 rounded-full bg-red-600 text-white text-xs font-bold leading-[22px] text-center ring-2 ring-white dark:ring-gray-900 shadow" aria-hidden="true">
+          {gateBadge > 9 ? '9+' : gateBadge}
+        </span>
+      )}
 
       {/* Pulse effect */}
       <span className="absolute inset-0 rounded-full bg-primary-400 dark:bg-primary-500 animate-ping opacity-20" aria-hidden="true"></span>

@@ -7,6 +7,9 @@ import { useLanguage } from '@/contexts/LanguageContext'
 import { useSearch } from '../contexts/SearchContext'
 import { useTabs } from '../contexts/TabsContext'
 import { useServiceSettings } from '../contexts/ServiceSettingsContext'
+import { usePermissions } from '../hooks/usePermissions'
+import { useGateEvents, type GateEvent } from '../hooks/useGateEvents'
+import { openGateBadgeChannel, postGateBadge, type GateBadgeMsg } from '../lib/gateBadgeChannel'
 import { LoadingScreen } from './Spinner'
 import { useToast } from '../contexts/ToastContext'
 import OpenGateButton from './gates/OpenGateButton'
@@ -182,8 +185,9 @@ const StatusIcon = ({ name, className = 'w-4 h-4' }: { name: string; className?:
 
 export default function SearchModal() {
   const router = useRouter()
-  const { navigate: navigateTab } = useTabs()
-  const { isOpen, searchValue, closeSearch } = useSearch()
+  const { navigate: navigateTab, isEmbedded } = useTabs()
+  const { isOpen, searchValue, openSearch, closeSearch, setGateBadge } = useSearch()
+  const { user: currentUser } = usePermissions()
   const { t, tr, direction, locale } = useLanguage()
   const { settings } = useServiceSettings()
 
@@ -861,6 +865,135 @@ export default function SearchModal() {
       setLoading(false)
     }
   }, [memberId, playAlarmSound, playSuccessSound, handleMemberCheckIn, checkMemberStatusAndPlaySound, pushRecentScan, handleMoreScan])
+
+  //  🚪 دخول البوابة: أي عضو البوابة تفتحله بيظهر في شباك السكان زي السكان بالإيد بالظبط
+  //  (الكارت + آخر السكانات). عرض بس — البوابة سجّلت الحضور بنفسها، فمش بنبعت check-in تاني
+  //  عشان مايطلعش «تم تسجيل الحضور مسبقاً».
+  //  في الشباك الرئيسي بس (مش جوه التابات) عشان مايبقاش فيه أكتر من مستطلِع.
+  const gateWatchEnabled = !!settings?.gatesEnabled && !isEmbedded && !!currentUser
+  const { events: gateEvents } = useGateEvents(gateWatchEnabled, { includeAllowed: true })
+  const handledGateEventsRef = useRef<Set<string>>(new Set())
+
+  //  اللي دخلوا والشباك مقفول — بيستنوا لحد ما الريسبشن يفتحه (والعدد = النقطة الحمرا على زرار البحث)
+  const pendingGateRef = useRef<GateEvent[]>([])
+
+  const setBadgeEverywhere = useCallback((n: number) => {
+    setGateBadge(n)
+    postGateBadge({ type: 'count', n })
+  }, [setGateBadge])
+
+  const showGateEntry = useCallback(async (ev: GateEvent, asCurrent: boolean = true) => {
+    const gm = ev.member
+    if (!gm?.id) return
+    try {
+      const seq = ++searchSeqRef.current
+      let member: any = null
+      if (gm.memberNumber != null) {
+        const res = await fetch(`/api/members?memberNumber=${encodeURIComponent(String(gm.memberNumber))}`)
+        const list = await res.json().catch(() => [])
+        member = (Array.isArray(list) ? list : []).find((m: any) => m.id === gm.id) || null
+      }
+      if (!member) {
+        const res = await fetch(`/api/members/${gm.id}`)
+        member = res.ok ? await res.json().catch(() => null) : null
+      }
+      if (!member?.id) return
+
+      const today = new Date()
+      today.setHours(0, 0, 0, 0)
+      const startDate = member.startDate ? (() => { const d = new Date(member.startDate); d.setHours(0, 0, 0, 0); return d })() : null
+      const expiryDate = member.expiryDate ? new Date(member.expiryDate) : null
+      const hasStarted = !startDate || startDate <= today
+      const notExpired = !expiryDate || expiryDate >= today
+      let scanStatus: RecentScan['status'] = 'active'
+      if (member.isBanned) scanStatus = 'banned'
+      else if (member.isFrozen) scanStatus = 'frozen'
+      else if (!hasStarted) scanStatus = 'notStarted'
+      else if (!notExpired || !member.isActive) scanStatus = 'expired'
+      else if (expiryDate) {
+        const diffDays = Math.ceil((expiryDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
+        if (diffDays <= 7) scanStatus = 'warning'
+      }
+      pushRecentScan(member, scanStatus)
+
+      //  لو سكان أحدث (بالإيد أو بوابة) بدأ وإحنا مستنيين — يفضل هو اللي ظاهر، والعضو ده في آخر السكانات بس
+      if (!asCurrent || seq !== searchSeqRef.current) return
+      setSearchMode('id')
+      setResults([{ type: 'member', data: member }])
+      setSearched(true)
+      setLastSearchTime(new Date())
+      checkMemberStatusAndPlaySound(member)
+    } catch (error) {
+      console.error('Gate entry display error:', error)
+    }
+  }, [pushRecentScan, checkMemberStatusAndPlaySound])
+
+  useEffect(() => {
+    if (!gateWatchEnabled || gateEvents.length === 0) return
+    //  الأحداث جاية الأحدث الأول — بنعرضهم بالترتيب (الأقدم الأول) عشان آخر واحد دخل يبقى هو الظاهر
+    const fresh = gateEvents
+      .filter(e => e.allowed && e.member?.id && !handledGateEventsRef.current.has(e.id))
+      .reverse()
+    if (fresh.length === 0) return
+    fresh.forEach(e => handledGateEventsRef.current.add(e.id))
+    if (handledGateEventsRef.current.size > 500) {
+      handledGateEventsRef.current = new Set([...handledGateEventsRef.current].slice(-200))
+    }
+    if (isOpen) {
+      //  الشباك مفتوح: يظهروا على طول — بالترتيب عشان آخر واحد يكسب
+      ;(async () => { for (const e of fresh) await showGateEntry(e) })()
+      return
+    }
+    //  الشباك مقفول: مانفتحوش غصب — نقطة حمرا على زرار البحث لحد ما يتفتح
+    pendingGateRef.current = [...pendingGateRef.current, ...fresh].slice(-50)
+    setBadgeEverywhere(pendingGateRef.current.length)
+  }, [gateEvents, gateWatchEnabled, isOpen, showGateEntry, setBadgeEverywhere])
+
+  //  أول ما الشباك يتفتح: آخر واحد دخل تفاصيله تظهر، واللي قبله في «آخر السكانات»
+  useEffect(() => {
+    if (!isOpen || pendingGateRef.current.length === 0) return
+    const pending = pendingGateRef.current.slice(-RECENT_SCAN_MAX)
+    pendingGateRef.current = []
+    setBadgeEverywhere(0)
+    //  لو اتفتح بسكان باركود — السكان ده يفضل هو الظاهر، واللي دخلوا من البوابة في آخر السكانات بس
+    const scanning = !!searchValue
+    //  بعد الـ reset بتاع فتح الشباك
+    const t = setTimeout(async () => {
+      for (let i = 0; i < pending.length; i++) {
+        await showGateEntry(pending[i], !scanning && i === pending.length - 1)
+      }
+    }, 200)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen])
+
+  //  🔗 التابات: نبعتلها العدد لما تسأل، ولو ريسبشن داس على الزرار من جوه تاب نفتح الشباك هنا
+  //  وجوه التاب: نسمع العدد عشان النقطة تظهر على زرارها كمان
+  useEffect(() => {
+    const ch = openGateBadgeChannel()
+    if (!ch) return
+    ch.onmessage = (e: MessageEvent<GateBadgeMsg>) => {
+      const msg = e.data
+      if (!msg || typeof msg !== 'object') return
+      if (isEmbedded) {
+        if (msg.type === 'count') setGateBadge(Math.max(0, Number(msg.n) || 0))
+      } else if (gateWatchEnabled) {
+        if (msg.type === 'ask') ch.postMessage({ type: 'count', n: pendingGateRef.current.length } as GateBadgeMsg)
+        else if (msg.type === 'open') openSearch()
+      }
+    }
+    if (isEmbedded) ch.postMessage({ type: 'ask' } as GateBadgeMsg)
+    return () => ch.close()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEmbedded, gateWatchEnabled])
+
+  //  لو الميزة اتقفلت — نشيل النقطة
+  useEffect(() => {
+    if (!gateWatchEnabled && !isEmbedded && pendingGateRef.current.length) {
+      pendingGateRef.current = []
+      setBadgeEverywhere(0)
+    }
+  }, [gateWatchEnabled, isEmbedded, setBadgeEverywhere])
 
   // Handle search value from barcode (placed after handleSearchById to avoid reference error)
   useEffect(() => {

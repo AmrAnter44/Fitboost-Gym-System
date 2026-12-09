@@ -31,6 +31,8 @@ interface PTSession {
   startDate: string | null
   expiryDate: string | null
   createdAt: string
+  isFrozen?: boolean
+  pendingRenewalData?: string | null
 }
 
 interface CoachEarnings {
@@ -92,6 +94,10 @@ interface PTSessionsData {
   pricePerSession: number
   usedSessions: number
   sessionValue: number
+  //  ⏳ الحصص اللي ضاعت لما الاشتراك انتهى في الفترة (لو الميزة مفعّلة)
+  forfeitedSessions: number
+  forfeitedValue: number
+  expiryDate: string | null
 }
 
 interface SessionBasedCommission {
@@ -101,6 +107,9 @@ interface SessionBasedCommission {
   totalSessionsValue: number
   paidSessionsValue: number // قيمة الجلسات المدفوعة فقط
   freeSessionsValue: number // قيمة الجلسات المجانية
+  forfeitedSessions: number // ⏳ حصص ضاعت باشتراكات انتهت في الفترة
+  forfeitedValue: number    // قيمتها
+  forfeitCommission: number // نصيب الكابتن منها (بالنسبة المحددة)
   percentage: number
   commission: number
   gymShare: number
@@ -167,6 +176,10 @@ export default function CoachCommissionPage() {
   const [sessionCommissions, setSessionCommissions] = useState<SessionBasedCommission[]>([])
   const [loadingSessionData, setLoadingSessionData] = useState(false)
   const [customSessionPercentage, setCustomSessionPercentage] = useState<string>('25')
+  //  ⏳ نسبة الكابتن من الحصص اللي ضاعت لما الاشتراك انتهى (طريقة الحصص بس) — متخزّنة على السيرفر
+  const [expiredForfeitEnabled, setExpiredForfeitEnabled] = useState(false)
+  const [expiredForfeitPct, setExpiredForfeitPct] = useState<string>('')
+  const [savingForfeit, setSavingForfeit] = useState(false)
   const [calculatedSessionCommission, setCalculatedSessionCommission] = useState<number>(0)
 
   // حالة المستخدم لمعرفة إذا كان Admin
@@ -330,7 +343,7 @@ export default function CoachCommissionPage() {
         setLoadingSessionData(false)
       }
     }
-  }, [calculationMethod, dateFrom, dateTo, selectedCoach, ptSessions])
+  }, [calculationMethod, dateFrom, dateTo, selectedCoach, ptSessions, expiredForfeitEnabled, expiredForfeitPct])
 
   // حساب الكومشن النهائي بناءً على النسبة المخصصة
   useEffect(() => {
@@ -340,7 +353,7 @@ export default function CoachCommissionPage() {
         const percentage = parseFloat(customSessionPercentage) || 0
         // النسبة على الجلسات المدفوعة فقط + الجلسات المجانية كاملة
         const paidCommission = (coachData.paidSessionsValue * percentage) / 100
-        const commission = paidCommission + coachData.freeSessionsValue
+        const commission = paidCommission + coachData.freeSessionsValue + coachData.forfeitCommission
         setCalculatedSessionCommission(commission)
       }
     }
@@ -620,6 +633,9 @@ export default function CoachCommissionPage() {
         }
         //  اقرأ إعداد الـ separate coach target
         setUseSeparateCoachTarget(!!data.useSeparateCoachTarget)
+        //  ⏳ إعداد الحصص المنتهية
+        setExpiredForfeitEnabled(!!data.expiredForfeitEnabled)
+        setExpiredForfeitPct(data.expiredForfeitPercentage != null ? String(data.expiredForfeitPercentage) : '')
       } else {
         console.error(' Failed to fetch default method:', response.status)
         const errorText = await response.text()
@@ -678,6 +694,43 @@ export default function CoachCommissionPage() {
       toast.error(locale === 'ar' ? 'فشل حفظ الإعداد' : 'Failed to save')
     } finally {
       setSavingSeparateTarget(false)
+    }
+  }
+
+  //  ⏳ حفظ إعداد الحصص المنتهية (تشغيل/إيقاف + النسبة)
+  const saveExpiredForfeit = async (patch: { enabled?: boolean; pct?: string }) => {
+    const body: Record<string, unknown> = {}
+    if (patch.enabled !== undefined) body.expiredForfeitEnabled = patch.enabled
+    if (patch.pct !== undefined) {
+      const n = parseFloat(patch.pct)
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        toast.error(tr('النسبة لازم تبقى من 0 لـ 100', 'Percentage must be between 0 and 100'))
+        return
+      }
+      body.expiredForfeitPercentage = n
+    }
+    const prevEnabled = expiredForfeitEnabled
+    if (patch.enabled !== undefined) setExpiredForfeitEnabled(patch.enabled) // optimistic
+    setSavingForfeit(true)
+    try {
+      const res = await fetch('/api/settings/commission', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) throw new Error('Failed')
+      if (patch.enabled !== undefined) {
+        toast.success(patch.enabled
+          ? tr('تم تفعيل نسبة الحصص المنتهية', 'Expired sessions commission enabled')
+          : tr('تم إيقاف نسبة الحصص المنتهية', 'Expired sessions commission disabled'))
+      } else {
+        toast.success(tr('تم حفظ النسبة', 'Percentage saved'))
+      }
+    } catch {
+      if (patch.enabled !== undefined) setExpiredForfeitEnabled(prevEnabled) // rollback
+      toast.error(tr('فشل حفظ الإعداد', 'Failed to save'))
+    } finally {
+      setSavingForfeit(false)
     }
   }
 
@@ -756,6 +809,12 @@ export default function CoachCommissionPage() {
     // 2. تجميع حسب الكوتش بناءً على سجلات الحضور الفعلية
     const coachMap = new Map<string, PTSessionsData[]>()
 
+    //  ⏳ الحصص اللي ضاعت: اشتراك تاريخ انتهاؤه جوه الفترة وعدّى فعلاً، وفاضل فيه حصص.
+    //     مش بنحسب المتجمّد (انتهاؤه هيتمد) ولا اللي عليه تجديد مستني (الحصص هتكمل).
+    const forfeitPct = parseFloat(expiredForfeitPct)
+    const forfeitOn = expiredForfeitEnabled && Number.isFinite(forfeitPct) && forfeitPct > 0
+    const nowMs = Date.now()
+
     for (const pt of filteredPts) {
       // حساب الجلسات المستخدمة من سجلات الحضور في الفترة المحددة فقط
       const attendedSessionsInPeriod = ptAttendanceRecords.filter(record =>
@@ -768,8 +827,15 @@ export default function CoachCommissionPage() {
       const usedSessions = attendedSessionsInPeriod.length
       const sessionValue = usedSessions * pt.pricePerSession
 
-      // فقط إضافة PT إذا كان لديه جلسات في الفترة المحددة
-      if (usedSessions > 0) {
+      let forfeitedSessions = 0
+      if (forfeitOn && pt.expiryDate && (pt.sessionsRemaining || 0) > 0 && !pt.isFrozen && !pt.pendingRenewalData) {
+        const exp = new Date(pt.expiryDate)
+        if (exp >= start && exp <= end && exp.getTime() < nowMs) forfeitedSessions = pt.sessionsRemaining
+      }
+      const forfeitedValue = forfeitedSessions * (pt.pricePerSession || 0)
+
+      // فقط إضافة PT إذا كان لديه جلسات في الفترة المحددة (أو حصص ضاعت بانتهاء الاشتراك)
+      if (usedSessions > 0 || forfeitedSessions > 0) {
         const data: PTSessionsData = {
           ptNumber: pt.ptNumber,
           clientName: pt.clientName,
@@ -779,7 +845,10 @@ export default function CoachCommissionPage() {
           sessionsRemaining: pt.sessionsRemaining,
           pricePerSession: pt.pricePerSession,
           usedSessions,
-          sessionValue
+          sessionValue,
+          forfeitedSessions,
+          forfeitedValue,
+          expiryDate: pt.expiryDate,
         }
 
         const key = pt.coachName
@@ -817,15 +886,20 @@ export default function CoachCommissionPage() {
       // حساب النسبة على الجلسات المدفوعة فقط
       const percentage = calculatePercentage(paidSessionsValue)
 
-      // العمولة = (جلسات مدفوعة × نسبة%) + جلسات مجانية (100%)
-      const paidCommission = (paidSessionsValue * percentage) / 100
-      const commission = paidCommission + freeSessionsValue
+      //  ⏳ الحصص اللي ضاعت بانتهاء الاشتراك — بنسبتها المستقلة
+      const forfeitedSessions = ptList.reduce((sum, pt) => sum + pt.forfeitedSessions, 0)
+      const forfeitedValue = ptList.reduce((sum, pt) => sum + pt.forfeitedValue, 0)
+      const forfeitCommission = forfeitOn ? (forfeitedValue * forfeitPct) / 100 : 0
 
-      // نصيب الجيم من الجلسات المدفوعة فقط
-      const gymShare = paidSessionsValue - paidCommission
+      // العمولة = (جلسات مدفوعة × نسبة%) + جلسات مجانية (100%) + (حصص ضاعت × نسبة الحصص المنتهية%)
+      const paidCommission = (paidSessionsValue * percentage) / 100
+      const commission = paidCommission + freeSessionsValue + forfeitCommission
+
+      // نصيب الجيم من الجلسات المدفوعة + الحصص اللي ضاعت
+      const gymShare = paidSessionsValue - paidCommission + forfeitedValue - forfeitCommission
 
       // الإجمالي للعرض فقط
-      const totalSessionsValue = paidSessionsValue + freeSessionsValue
+      const totalSessionsValue = paidSessionsValue + freeSessionsValue + forfeitedValue
 
       results.push({
         coachName,
@@ -834,6 +908,9 @@ export default function CoachCommissionPage() {
         totalSessionsValue,
         paidSessionsValue, // قيمة الجلسات المدفوعة فقط
         freeSessionsValue, // قيمة الجلسات المجانية
+        forfeitedSessions,
+        forfeitedValue,
+        forfeitCommission,
         percentage,
         commission,
         gymShare,
@@ -972,7 +1049,7 @@ export default function CoachCommissionPage() {
   const isTypedSessionCoach = (c: SessionBasedCommission) => !!selectedCoach && c.coachName === selectedCoach
   const sessionCoachCommission = (c: SessionBasedCommission) => isTypedSessionCoach(c) ? calculatedSessionCommission : c.commission
   const sessionCoachPercentage = (c: SessionBasedCommission) => isTypedSessionCoach(c) ? (parseFloat(customSessionPercentage) || 0) : c.percentage
-  const sessionCoachGymShare = (c: SessionBasedCommission) => c.paidSessionsValue - (sessionCoachCommission(c) - c.freeSessionsValue)
+  const sessionCoachGymShare = (c: SessionBasedCommission) => c.paidSessionsValue + c.forfeitedValue - (sessionCoachCommission(c) - c.freeSessionsValue)
 
   //  freeAlreadyIncluded: عمولة طريقة الحصص فيها قيمة الحصص المجانية أصلاً — مانجمعهاش تاني
   const openPayrollModal = async (coachName: string, commission: number, freeAlreadyIncluded = false) => {
@@ -1564,6 +1641,59 @@ export default function CoachCommissionPage() {
                 </div>
               )}
 
+              {/* ⏳ نسبة من الحصص اللي ضاعت لما الاشتراك انتهى — طريقة الحصص بس */}
+              {calculationMethod === 'sessions' && (isAdmin || expiredForfeitEnabled) && (
+                <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-700">
+                  <label className={`flex items-start gap-3 ${isAdmin ? 'cursor-pointer' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={expiredForfeitEnabled}
+                      disabled={!isAdmin || savingForfeit}
+                      onChange={(e) => saveExpiredForfeit({ enabled: e.target.checked })}
+                      className="w-5 h-5 mt-0.5 text-amber-600 rounded flex-shrink-0"
+                    />
+                    <span>
+                      <span className="block text-sm font-bold text-amber-900 dark:text-amber-200">
+                        {tr('نسبة الكابتن من الحصص المنتهية', 'Coach share of expired sessions')}
+                      </span>
+                      <span className="block text-xs text-amber-800 dark:text-amber-300 mt-1">
+                        {tr(
+                          'لو اشتراك البرايفت انتهى والعضو ماحضرش كل حصصه، الكابتن ياخد نسبة من قيمة الحصص اللي فضلت. بتتحسب في الفترة اللي الاشتراك انتهى فيها.',
+                          'If a PT subscription expires with unused sessions, the coach gets a share of their value — counted in the period the subscription expired.'
+                        )}
+                      </span>
+                    </span>
+                  </label>
+                  {expiredForfeitEnabled && (
+                    <div className="mt-3">
+                      <label className="block text-xs font-bold mb-1.5 text-amber-900 dark:text-amber-200">
+                        {tr('النسبة (%)', 'Percentage (%)')}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.5"
+                          value={expiredForfeitPct}
+                          readOnly={!isAdmin}
+                          onChange={(e) => setExpiredForfeitPct(e.target.value)}
+                          onBlur={(e) => { if (isAdmin && e.target.value !== '') saveExpiredForfeit({ pct: e.target.value }) }}
+                          className="w-full px-4 py-2.5 pe-12 ring-1 ring-amber-300 dark:ring-amber-600 rounded-lg text-lg font-bold focus:ring-2 focus:ring-amber-400 transition dark:bg-gray-700 dark:text-white"
+                          placeholder={tr('مثلاً: 20', 'e.g. 20')}
+                        />
+                        <span className="absolute inset-y-0 end-4 flex items-center text-amber-700 dark:text-amber-300 font-bold">%</span>
+                      </div>
+                      {!(parseFloat(expiredForfeitPct) > 0) && (
+                        <p className="text-xs text-red-600 dark:text-red-400 mt-1.5">
+                          {tr('اكتب النسبة عشان تتحسب', 'Enter a percentage for it to apply')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* أزرار التحكم */}
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
@@ -1680,6 +1810,35 @@ export default function CoachCommissionPage() {
                     return null
                   })()}
 
+                  {/* ⏳ الحصص اللي ضاعت بانتهاء الاشتراك */}
+                  {coachData.forfeitedSessions > 0 && (
+                    <div className="bg-gradient-to-br from-amber-50 to-yellow-50 dark:from-amber-900/30 dark:to-yellow-900/30 ring-1 ring-amber-300 dark:ring-amber-600 rounded-xl p-3 sm:p-4">
+                      <p className="text-xs sm:text-sm font-bold text-amber-800 dark:text-amber-300 mb-2">
+                        {tr('حصص اشتراكات انتهت من غير ما تتحضر', 'Unused sessions of expired subscriptions')}
+                      </p>
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-center">
+                          <span className="text-xs text-gray-600 dark:text-gray-300">{tr('عدد الحصص:', 'Sessions:')}</span>
+                          <span className="font-bold text-amber-700 dark:text-amber-400">{coachData.forfeitedSessions}</span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-xs text-gray-600 dark:text-gray-300">{tr('قيمتها:', 'Value:')}</span>
+                          <span className="font-bold text-amber-700 dark:text-amber-400">
+                            {coachData.forfeitedValue.toLocaleString(localeString)} {tr('ج.م', 'EGP')}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center pt-2 border-t border-amber-200 dark:border-amber-700">
+                          <span className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                            {tr(`نصيب الكابتن (${expiredForfeitPct}%):`, `Coach share (${expiredForfeitPct}%):`)}
+                          </span>
+                          <span className="text-lg font-black text-amber-800 dark:text-amber-300">
+                            {coachData.forfeitCommission.toLocaleString(localeString, { maximumFractionDigits: 2 })} {tr('ج.م', 'EGP')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* نسبة الكومشن قابلة للتعديل */}
                   <div className="bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-900/50 dark:to-amber-900/50 ring-1 ring-orange-200 dark:ring-orange-700 rounded-xl p-3 sm:p-4 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
                     <label className="block text-xs sm:text-sm font-bold text-gray-700 dark:text-gray-200 mb-2 sm:mb-3">
@@ -1717,6 +1876,7 @@ export default function CoachCommissionPage() {
                         <p className="text-white/70 text-xs mt-1 break-words">
                           = {coachData.paidSessionsValue.toLocaleString(localeString)} × {customSessionPercentage}%
                           {coachData.freeSessionsValue > 0 && ` + ${coachData.freeSessionsValue.toLocaleString(localeString)} (${tr('مجاني', 'free')})`}
+                          {coachData.forfeitCommission > 0 && ` + ${coachData.forfeitedValue.toLocaleString(localeString)} × ${expiredForfeitPct}% (${tr('حصص منتهية', 'expired sessions')})`}
                         </p>
                       </div>
                     </div>
@@ -2312,6 +2472,19 @@ export default function CoachCommissionPage() {
                                 </p>
                               </div>
                             </div>
+                            {pt.forfeitedSessions > 0 && (
+                              <div className="mt-2 pt-2 border-t border-dashed border-amber-300 dark:border-amber-700 flex justify-between items-center text-xs">
+                                <span className="text-amber-800 dark:text-amber-300 font-bold">
+                                  {tr(
+                                    `⏳ انتهى ${pt.expiryDate ? new Date(pt.expiryDate).toLocaleDateString(localeString) : ''} وفضل ${pt.forfeitedSessions} حصة`,
+                                    `⏳ Expired ${pt.expiryDate ? new Date(pt.expiryDate).toLocaleDateString(localeString) : ''} with ${pt.forfeitedSessions} unused`
+                                  )}
+                                </span>
+                                <span className="text-amber-700 dark:text-amber-400 font-bold">
+                                  {pt.forfeitedSessions} × {pt.pricePerSession} = {pt.forfeitedValue.toLocaleString(localeString)} {t('pt.commission.egp')}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>

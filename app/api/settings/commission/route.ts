@@ -89,7 +89,7 @@ export async function PUT(request: Request) {
     const user = await requirePermission(request, 'canAccessSettings')
 
     const body = await request.json()
-    const { defaultCommissionMethod, useSeparateCoachTarget } = body
+    const { defaultCommissionMethod, useSeparateCoachTarget, expiredForfeitEnabled, expiredForfeitPercentage } = body
 
     // قراءة الإعدادات الحالية
     const currentSettings = readSettings()
@@ -108,6 +108,21 @@ export async function PUT(request: Request) {
     //  تحديث إعداد الـ "تارجت منفصل" (لو متبعّت)
     if (useSeparateCoachTarget !== undefined) {
       currentSettings.useSeparateCoachTarget = !!useSeparateCoachTarget
+    }
+
+    //  ⏳ طريقة الحصص: الكابتن ياخد نسبة من الحصص اللي ضاعت لما الاشتراك انتهى (لو متبعّت)
+    if (expiredForfeitEnabled !== undefined) {
+      currentSettings.expiredForfeitEnabled = !!expiredForfeitEnabled
+    }
+    if (expiredForfeitPercentage !== undefined) {
+      const pct = Number(expiredForfeitPercentage)
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        return NextResponse.json(
+          { error: 'نسبة الحصص المنتهية لازم تبقى من 0 لـ 100' },
+          { status: 400 }
+        )
+      }
+      currentSettings.expiredForfeitPercentage = pct
     }
 
     // حفظ الإعدادات
